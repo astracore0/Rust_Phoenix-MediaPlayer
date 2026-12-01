@@ -1,8 +1,8 @@
 use crate::PlatformBridge;
-use eframe::egui::{self, Color32, RichText, Stroke};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use phoenix_core::{library, store::Store};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const BG: Color32 = Color32::from_rgb(10, 13, 22);
 const TOP_BG: Color32 = Color32::from_rgb(13, 17, 28);
@@ -19,6 +19,199 @@ pub fn data_file() -> PathBuf {
         .unwrap_or_default()
         .join(".phoenix")
         .join("phoenix.json")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum VectorIcon {
+    Home,
+    Play,
+    Pause,
+    Folder,
+    Gear,
+    Refresh,
+    Back,
+    Close,
+    Info,
+    Storage,
+    SkipBack,
+    SkipFwd,
+}
+
+fn draw_vector_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: Color32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.36;
+    let stroke = Stroke::new(1.8, color);
+
+    match icon {
+        VectorIcon::Home => {
+            let roof = [
+                Pos2::new(c.x - r, c.y - r * 0.1),
+                Pos2::new(c.x, c.y - r),
+                Pos2::new(c.x + r, c.y - r * 0.1),
+            ];
+            painter.line_segment([roof[0], roof[1]], stroke);
+            painter.line_segment([roof[1], roof[2]], stroke);
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.68, c.y - r * 0.15),
+                Pos2::new(c.x + r * 0.68, c.y + r * 0.85),
+            );
+            painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Middle);
+        }
+        VectorIcon::Play => {
+            let pts = vec![
+                Pos2::new(c.x - r * 0.55, c.y - r * 0.8),
+                Pos2::new(c.x + r * 0.85, c.y),
+                Pos2::new(c.x - r * 0.55, c.y + r * 0.8),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        VectorIcon::Pause => {
+            let bar_w = r * 0.35;
+            let left_bar = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.6, c.y - r * 0.75),
+                Pos2::new(c.x - r * 0.6 + bar_w, c.y + r * 0.75),
+            );
+            let right_bar = Rect::from_min_max(
+                Pos2::new(c.x + r * 0.25, c.y - r * 0.75),
+                Pos2::new(c.x + r * 0.25 + bar_w, c.y + r * 0.75),
+            );
+            painter.rect_filled(left_bar, 1.5, color);
+            painter.rect_filled(right_bar, 1.5, color);
+        }
+        VectorIcon::Folder => {
+            let box_r = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.9, c.y - r * 0.5),
+                Pos2::new(c.x + r * 0.9, c.y + r * 0.75),
+            );
+            painter.rect_stroke(box_r, 2.5, stroke, egui::StrokeKind::Middle);
+            let tab = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.9, c.y - r * 0.78),
+                Pos2::new(c.x - r * 0.1, c.y - r * 0.5),
+            );
+            painter.rect_filled(tab, 2.0, color);
+        }
+        VectorIcon::Gear => {
+            painter.circle_stroke(c, r * 0.52, stroke);
+            for i in 0..8 {
+                let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
+                let p1 = Pos2::new(c.x + ang.cos() * r * 0.62, c.y + ang.sin() * r * 0.62);
+                let p2 = Pos2::new(c.x + ang.cos() * r * 0.95, c.y + ang.sin() * r * 0.95);
+                painter.line_segment([p1, p2], stroke);
+            }
+        }
+        VectorIcon::Refresh => {
+            let n = 16;
+            for i in 0..n {
+                let a1 = -0.5 + (i as f32 / n as f32) * 5.0;
+                let a2 = -0.5 + ((i + 1) as f32 / n as f32) * 5.0;
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x + a1.cos() * r * 0.75, c.y + a1.sin() * r * 0.75),
+                        Pos2::new(c.x + a2.cos() * r * 0.75, c.y + a2.sin() * r * 0.75),
+                    ],
+                    stroke,
+                );
+            }
+            painter.circle_filled(Pos2::new(c.x + r * 0.75, c.y - r * 0.2), 2.5, color);
+        }
+        VectorIcon::Back => {
+            painter.line_segment([Pos2::new(c.x + r * 0.8, c.y), Pos2::new(c.x - r * 0.7, c.y)], stroke);
+            painter.line_segment([Pos2::new(c.x - r * 0.7, c.y), Pos2::new(c.x - r * 0.1, c.y - r * 0.55)], stroke);
+            painter.line_segment([Pos2::new(c.x - r * 0.7, c.y), Pos2::new(c.x - r * 0.1, c.y + r * 0.55)], stroke);
+        }
+        VectorIcon::Close => {
+            painter.line_segment([Pos2::new(c.x - r * 0.65, c.y - r * 0.65), Pos2::new(c.x + r * 0.65, c.y + r * 0.65)], stroke);
+            painter.line_segment([Pos2::new(c.x + r * 0.65, c.y - r * 0.65), Pos2::new(c.x - r * 0.65, c.y + r * 0.65)], stroke);
+        }
+        VectorIcon::Info => {
+            painter.circle_stroke(c, r * 0.85, stroke);
+            painter.circle_filled(Pos2::new(c.x, c.y - r * 0.35), 1.6, color);
+            painter.line_segment([Pos2::new(c.x, c.y - r * 0.05), Pos2::new(c.x, c.y + r * 0.45)], stroke);
+        }
+        VectorIcon::Storage => {
+            for offset in [-0.45f32, 0.0, 0.45] {
+                let row = Rect::from_min_max(
+                    Pos2::new(c.x - r * 0.8, c.y + r * offset - r * 0.18),
+                    Pos2::new(c.x + r * 0.8, c.y + r * offset + r * 0.18),
+                );
+                painter.rect_stroke(row, 2.0, stroke, egui::StrokeKind::Middle);
+            }
+        }
+        VectorIcon::SkipBack => {
+            painter.line_segment([Pos2::new(c.x - r * 0.65, c.y - r * 0.6), Pos2::new(c.x - r * 0.65, c.y + r * 0.6)], stroke);
+            let pts = vec![
+                Pos2::new(c.x + r * 0.65, c.y - r * 0.65),
+                Pos2::new(c.x - r * 0.45, c.y),
+                Pos2::new(c.x + r * 0.65, c.y + r * 0.65),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        VectorIcon::SkipFwd => {
+            painter.line_segment([Pos2::new(c.x + r * 0.65, c.y - r * 0.6), Pos2::new(c.x + r * 0.65, c.y + r * 0.6)], stroke);
+            let pts = vec![
+                Pos2::new(c.x - r * 0.65, c.y - r * 0.65),
+                Pos2::new(c.x + r * 0.45, c.y),
+                Pos2::new(c.x - r * 0.65, c.y + r * 0.65),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+    }
+}
+
+fn icon_widget(ui: &mut egui::Ui, icon: VectorIcon, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    draw_vector_icon(ui.painter(), rect, icon, color);
+}
+
+#[derive(Clone)]
+struct SrtCue {
+    start_ms: u64,
+    end_ms: u64,
+    text: String,
+}
+
+fn load_matching_srt(video_path: &Path) -> Vec<SrtCue> {
+    let mut candidates = vec![video_path.with_extension("en.srt"), video_path.with_extension("srt")];
+    if let (Some(parent), Some(stem)) = (video_path.parent(), video_path.file_stem().and_then(|s| s.to_str())) {
+        candidates.push(parent.join(format!("{stem}.en.srt")));
+        candidates.push(parent.join(format!("{stem}.srt")));
+    }
+
+    let Some(srt_path) = candidates.into_iter().find(|p| p.exists()) else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(srt_path) else {
+        return Vec::new();
+    };
+
+    let parse_ts = |s: &str| -> Option<u64> {
+        let s = s.trim().replace(',', ".");
+        let parts: Vec<&str> = s.split(':').collect();
+        if parts.len() != 3 {
+            return None;
+        }
+        let h: u64 = parts[0].parse().ok()?;
+        let m: u64 = parts[1].parse().ok()?;
+        let sec_parts: Vec<&str> = parts[2].split('.').collect();
+        let sec: u64 = sec_parts[0].parse().ok()?;
+        let ms: u64 = sec_parts.get(1).and_then(|x| x.get(..3).unwrap_or(x).parse().ok()).unwrap_or(0);
+        Some(h * 3_600_000 + m * 60_000 + sec * 1000 + ms)
+    };
+
+    let mut cues = Vec::new();
+    for block in raw.split("\n\n") {
+        let lines: Vec<&str> = block.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        if let Some(ts_idx) = lines.iter().position(|l| l.contains("-->")) {
+            let mut sp = lines[ts_idx].split("-->");
+            if let (Some(a), Some(b)) = (sp.next().and_then(parse_ts), sp.next().and_then(parse_ts)) {
+                let text = lines[ts_idx + 1..].join("\n");
+                if !text.is_empty() {
+                    cues.push(SrtCue { start_ms: a, end_ms: b, text });
+                }
+            }
+        }
+    }
+    cues
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -47,13 +240,15 @@ pub struct App {
     show_hidden: bool,
     selected_series: Option<String>,
     now_playing: Option<library::Episode>,
+    video_tex: Option<egui::TextureHandle>,
     is_playing: bool,
     play_pos_ms: u64,
     play_dur_ms: u64,
+    srt_cues: Vec<SrtCue>,
     auto_play: bool,
     auto_next: bool,
     folder_input: String,
-    status_toast: String,
+    last_saved_sec: u64,
     bridge: PlatformBridge,
 }
 
@@ -69,9 +264,13 @@ impl App {
         cc.egui_ctx.set_visuals(v);
 
         let mut store = Store::open(path);
-        // Auto-seed default Android storage roots if user hasn't configured any yet
         if store.settings.folders.is_empty() {
-            for default_root in ["/storage/emulated/0/.Anime", "/storage/emulated/0/Movies", "/storage/emulated/0/Download"] {
+            for default_root in [
+                "/storage/emulated/0/.Anime",
+                "/storage/emulated/0/.anime",
+                "/storage/emulated/0/Movies",
+                "/storage/emulated/0/Download",
+            ] {
                 let p = PathBuf::from(default_root);
                 if p.exists() {
                     store.settings.folders.push(p);
@@ -103,13 +302,15 @@ impl App {
             show_hidden: true,
             selected_series: None,
             now_playing,
+            video_tex: None,
             is_playing: false,
             play_pos_ms: 0,
-            play_dur_ms: 1_440_000, // 24:00 default placeholder until media probe
+            play_dur_ms: 0,
+            srt_cues: Vec::new(),
             auto_play: true,
             auto_next: true,
             folder_input: String::from("/storage/emulated/0/"),
-            status_toast: String::new(),
+            last_saved_sec: 0,
             bridge,
         }
     }
@@ -119,26 +320,18 @@ impl App {
         if self.now_playing.is_none() {
             self.now_playing = self.episodes.first().cloned();
         }
-        self.status_toast = format!("Found {} videos", self.episodes.len());
     }
 
     fn start_video(&mut self, ep: library::Episode) {
-        let prev_pos = self
-            .store
-            .progress(&ep.path)
-            .map(|p| p.pos_ms)
-            .unwrap_or(0);
+        let prev_pos = self.store.progress(&ep.path).map(|p| p.pos_ms).unwrap_or(0);
         self.play_pos_ms = prev_pos;
         self.is_playing = true;
+        self.srt_cues = load_matching_srt(&ep.path);
         self.now_playing = Some(ep.clone());
         self.tab = Tab::Player;
 
-        // Save initial progress entry
-        self.store.record(&ep.path, prev_pos.max(6000), self.play_dur_ms, 1_700_000_000);
-        let _ = self.store.save();
-
-        // Launch Android hardware/system video player intent on mobile
-        (self.bridge.play_external)(&ep.path);
+        // Start playback directly inside Phoenix Player's native engine
+        (self.bridge.load_video)(&ep.path, prev_pos);
     }
 
     fn top_header(&mut self, ui: &mut egui::Ui) {
@@ -147,7 +340,6 @@ impl App {
             .inner_margin(egui::Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    // Blue rounded square logo badge "P"
                     egui::Frame::new()
                         .fill(ACCENT)
                         .corner_radius(8.0)
@@ -160,12 +352,15 @@ impl App {
                     ui.label(RichText::new("PLAYER").size(16.0).color(ACCENT).strong());
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Settings gear / close button
-                        let gear_label = if self.tab == Tab::Settings { "✕" } else { "⚙" };
-                        let gear_btn = egui::Button::new(RichText::new(gear_label).size(16.0).color(Color32::WHITE))
-                            .fill(CARD_ALT)
-                            .corner_radius(10.0);
-                        if ui.add_sized([34.0, 32.0], gear_btn).clicked() {
+                        let (btn_resp, _) = ui.allocate_exact_size(Vec2::new(34.0, 32.0), Sense::click());
+                        ui.painter().rect_filled(btn_resp.rect, 10.0, CARD_ALT);
+                        let ic = if self.tab == Tab::Settings {
+                            VectorIcon::Close
+                        } else {
+                            VectorIcon::Gear
+                        };
+                        draw_vector_icon(ui.painter(), btn_resp.rect, ic, Color32::WHITE);
+                        if btn_resp.clicked() {
                             if self.tab == Tab::Settings {
                                 self.tab = Tab::Home;
                                 self.settings_page = SettingsPage::Menu;
@@ -176,14 +371,18 @@ impl App {
                         }
 
                         ui.add_space(6.0);
-                        // "Rust Engine" pill badge
                         egui::Frame::new()
                             .fill(Color32::from_rgb(38, 22, 34))
                             .stroke(Stroke::new(1.0, PILL_RED))
                             .corner_radius(14.0)
                             .inner_margin(egui::Margin::symmetric(10, 4))
                             .show(ui, |ui| {
-                                ui.label(RichText::new("Rust Engine").size(11.0).color(Color32::from_rgb(255, 130, 145)).strong());
+                                ui.label(
+                                    RichText::new("Rust Engine")
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(255, 130, 145))
+                                        .strong(),
+                                );
                             });
                     });
                 });
@@ -191,11 +390,10 @@ impl App {
     }
 
     fn home_screen(&mut self, ui: &mut egui::Ui) {
-        // Series detail view if user tapped a series card
         if let Some(series_name) = self.selected_series.clone() {
             ui.horizontal(|ui| {
                 if ui
-                    .add(egui::Button::new("← Back").fill(CARD_ALT).corner_radius(10.0))
+                    .add(egui::Button::new("Back").fill(CARD_ALT).corner_radius(10.0))
                     .clicked()
                 {
                     self.selected_series = None;
@@ -216,7 +414,7 @@ impl App {
                 if ui
                     .add_sized(
                         [ui.available_width(), 42.0],
-                        egui::Button::new(RichText::new("▶  Play Episode 1").size(15.0).color(Color32::WHITE).strong())
+                        egui::Button::new(RichText::new("Play Episode 1").size(15.0).color(Color32::WHITE).strong())
                             .fill(ACCENT)
                             .corner_radius(14.0),
                     )
@@ -252,7 +450,7 @@ impl App {
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui
-                                        .add(egui::Button::new("▶ Play").fill(ACCENT).corner_radius(10.0))
+                                        .add(egui::Button::new("Play").fill(ACCENT).corner_radius(10.0))
                                         .clicked()
                                     {
                                         self.start_video(ep);
@@ -266,13 +464,11 @@ impl App {
             return;
         }
 
-        // Main Astra-style Home Screen
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.label(RichText::new("STREAMING FOCUS").size(11.0).color(ACCENT).strong());
             ui.label(RichText::new("Welcome back to Phoenix").size(22.0).color(Color32::WHITE).strong());
             ui.add_space(10.0);
 
-            // Search bar + Storage quick button
             ui.horizontal(|ui| {
                 egui::Frame::new()
                     .fill(CARD)
@@ -303,7 +499,6 @@ impl App {
 
             ui.add_space(12.0);
 
-            // Continue Watching Hero Card
             egui::Frame::new()
                 .fill(CARD)
                 .stroke(Stroke::new(1.0, Color32::from_rgb(36, 46, 70)))
@@ -349,7 +544,7 @@ impl App {
                         if ui
                             .add_sized(
                                 [175.0, 38.0],
-                                egui::Button::new(RichText::new("▶  Resume Playback").size(14.0).color(Color32::WHITE).strong())
+                                egui::Button::new(RichText::new("Resume Playback").size(14.0).color(Color32::WHITE).strong())
                                     .fill(ACCENT)
                                     .corner_radius(12.0),
                             )
@@ -360,7 +555,7 @@ impl App {
                     } else {
                         ui.label(RichText::new("No Videos Scanned Yet").size(17.0).color(Color32::WHITE).strong());
                         ui.label(
-                            RichText::new("Grant storage permission or select your video folder to load your library.")
+                            RichText::new("Grant All Files Access or open Folders to scan videos.")
                                 .size(13.0)
                                 .color(TEXT_MUTED),
                         );
@@ -394,7 +589,6 @@ impl App {
 
             ui.add_space(12.0);
 
-            // Group episodes into Series / Playlists
             let mut series_map: BTreeMap<String, Vec<library::Episode>> = BTreeMap::new();
             let q = self.search_query.to_lowercase();
             for ep in &self.episodes {
@@ -407,7 +601,6 @@ impl App {
                 series_map.entry(ep.series.clone()).or_default().push(ep.clone());
             }
 
-            // Stats Row: PLAYLISTS & TOTAL MEDIA
             let half_w = (ui.available_width() - 10.0) / 2.0;
             ui.horizontal(|ui| {
                 egui::Frame::new()
@@ -434,13 +627,13 @@ impl App {
 
             ui.add_space(14.0);
 
-            // Library & Playlists Header + Rescan Button
             ui.horizontal(|ui| {
+                icon_widget(ui, VectorIcon::Folder, 18.0, ACCENT);
                 ui.label(RichText::new("Library & Playlists").size(17.0).color(Color32::WHITE).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("↻ Rescan").size(12.0).color(Color32::WHITE))
+                            egui::Button::new(RichText::new("Rescan").size(12.0).color(Color32::WHITE))
                                 .fill(CARD)
                                 .stroke(Stroke::new(1.0, CARD_ALT))
                                 .corner_radius(12.0),
@@ -454,7 +647,6 @@ impl App {
 
             ui.add_space(8.0);
 
-            // 2-Column Series Cards Grid
             let keys: Vec<String> = series_map.keys().cloned().collect();
             for chunk in keys.chunks(2) {
                 ui.horizontal(|ui| {
@@ -467,7 +659,6 @@ impl App {
                             .inner_margin(12.0)
                             .show(ui, |ui| {
                                 ui.set_width(half_w - 24.0);
-                                // Cover art header block
                                 egui::Frame::new()
                                     .fill(Color32::from_rgb(28, 38, 62))
                                     .corner_radius(10.0)
@@ -506,12 +697,46 @@ impl App {
     }
 
     fn player_screen(&mut self, ui: &mut egui::Ui) {
+        // Poll latest decoded frame & playback clock from Android NativeEngine
+        if let Some(frame) = (self.bridge.poll_frame)() {
+            self.play_pos_ms = frame.pos_ms;
+            self.play_dur_ms = frame.dur_ms;
+            self.is_playing = frame.is_playing;
+
+            if frame.width > 0 && frame.height > 0 && frame.rgba.len() == frame.width * frame.height * 4 {
+                let img = egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
+                match &mut self.video_tex {
+                    Some(tex) => tex.set(img, egui::TextureOptions::LINEAR),
+                    None => {
+                        self.video_tex = Some(ui.ctx().load_texture(
+                            "phoenix_video_frame",
+                            img,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+            }
+
+            // Periodically persist watch progress every 5 seconds
+            let sec = self.play_pos_ms / 5000;
+            if sec > self.last_saved_sec {
+                self.last_saved_sec = sec;
+                if let Some(ref ep) = self.now_playing {
+                    self.store.record(&ep.path, self.play_pos_ms, self.play_dur_ms, 1_700_000_000 + sec);
+                    let _ = self.store.save();
+                }
+            }
+        }
+
+        if self.is_playing {
+            ui.ctx().request_repaint();
+        }
+
         egui::ScrollArea::vertical().show(ui, |ui| {
-            // Top quick actions: Open Files | Add Subtitle
             ui.horizontal(|ui| {
                 if ui
                     .add_sized(
-                        [130.0, 36.0],
+                        [120.0, 34.0],
                         egui::Button::new(RichText::new("Open Files").color(Color32::WHITE).strong())
                             .fill(ACCENT)
                             .corner_radius(10.0),
@@ -523,7 +748,7 @@ impl App {
                 ui.add_space(8.0);
                 if ui
                     .add_sized(
-                        [140.0, 36.0],
+                        [130.0, 34.0],
                         egui::Button::new(RichText::new("Select Folder").color(Color32::WHITE))
                             .fill(CARD)
                             .stroke(Stroke::new(1.0, CARD_ALT))
@@ -536,65 +761,131 @@ impl App {
                 }
             });
 
-            ui.add_space(12.0);
+            ui.add_space(10.0);
 
-            // Video Viewport Card
+            // In-App Video Player Canvas
+            let video_w = ui.available_width();
+            let video_h = (video_w * 9.0 / 16.0).max(200.0);
+            let (vrect, vresp) = ui.allocate_exact_size(Vec2::new(video_w, video_h), Sense::click());
+            ui.painter().rect_filled(vrect, 14.0, Color32::BLACK);
+
+            if let Some(ref tex) = self.video_tex {
+                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                ui.painter().image(tex.id(), vrect, uv, Color32::WHITE);
+            } else {
+                draw_vector_icon(ui.painter(), vrect, VectorIcon::Play, ACCENT);
+            }
+
+            // Render active .srt subtitle line at bottom of video frame
+            if let Some(cue) = self
+                .srt_cues
+                .iter()
+                .find(|c| self.play_pos_ms >= c.start_ms && self.play_pos_ms <= c.end_ms)
+            {
+                let sub_rect = Rect::from_min_max(
+                    Pos2::new(vrect.min.x + 12.0, vrect.max.y - 44.0),
+                    Pos2::new(vrect.max.x - 12.0, vrect.max.y - 8.0),
+                );
+                ui.painter().rect_filled(sub_rect, 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 185));
+                ui.painter().text(
+                    sub_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    &cue.text,
+                    egui::FontId::proportional(14.0),
+                    Color32::WHITE,
+                );
+            }
+
+            if vresp.clicked() {
+                if self.now_playing.is_some() {
+                    (self.bridge.toggle_play)();
+                    self.is_playing = !self.is_playing;
+                }
+            }
+
+            ui.add_space(10.0);
+
+            // Timeline Scrubber + Controls Card
             egui::Frame::new()
-                .fill(Color32::from_rgb(14, 18, 30))
-                .stroke(Stroke::new(1.0, ACCENT))
-                .corner_radius(16.0)
-                .inner_margin(16.0)
+                .fill(CARD)
+                .stroke(Stroke::new(1.0, CARD_ALT))
+                .corner_radius(14.0)
+                .inner_margin(12.0)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if let Some(ep) = self.now_playing.clone() {
-                        egui::Frame::new()
-                            .fill(CARD_ALT)
-                            .corner_radius(6.0)
-                            .inner_margin(egui::Margin::symmetric(8, 3))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(ep.series.to_uppercase()).size(10.0).color(ACCENT).strong());
-                            });
-                        ui.add_space(8.0);
                         let title = ep.path.file_stem().and_then(|s| s.to_str()).unwrap_or(&ep.series);
-                        ui.label(RichText::new(title).size(18.0).color(Color32::WHITE).strong());
+                        ui.label(RichText::new(title).size(15.0).color(Color32::WHITE).strong());
                         ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!("Watched: {} / {}", fmt(self.play_pos_ms), fmt(self.play_dur_ms)))
-                                    .size(12.0)
-                                    .color(TEXT_MUTED),
-                            );
-                            ui.add_space(10.0);
-                            ui.label(RichText::new("Hardware / System Player").size(12.0).color(GREEN));
-                        });
-                        ui.add_space(12.0);
 
-                        // Launch Native Player Button
+                        // Interactive seek bar
+                        let max_ms = self.play_dur_ms.max(1) as f64;
+                        let mut slider_ms = self.play_pos_ms as f64;
                         if ui
-                            .add_sized(
-                                [ui.available_width(), 44.0],
-                                egui::Button::new(
-                                    RichText::new("▶  Launch Video Playback")
-                                        .size(15.0)
-                                        .color(Color32::WHITE)
-                                        .strong(),
-                                )
-                                .fill(ACCENT)
-                                .corner_radius(12.0),
+                            .add(
+                                egui::Slider::new(&mut slider_ms, 0.0..=max_ms)
+                                    .show_value(false),
                             )
-                            .clicked()
+                            .changed()
                         {
-                            self.start_video(ep);
+                            self.play_pos_ms = slider_ms as u64;
+                            (self.bridge.seek_to)(self.play_pos_ms);
                         }
+
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(fmt(self.play_pos_ms)).size(12.0).color(TEXT_MUTED));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(RichText::new(fmt(self.play_dur_ms)).size(12.0).color(TEXT_MUTED));
+                            });
+                        });
+
+                        ui.add_space(8.0);
+
+                        // Transport Buttons: -10s | Play/Pause | +10s
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_sized([76.0, 38.0], egui::Button::new("-10s").fill(CARD_ALT).corner_radius(10.0))
+                                .clicked()
+                            {
+                                let target = self.play_pos_ms.saturating_sub(10_000);
+                                (self.bridge.seek_to)(target);
+                            }
+
+                            ui.add_space(8.0);
+                            let main_lbl = if self.is_playing { "Pause" } else { "Play" };
+                            if ui
+                                .add_sized(
+                                    [120.0, 38.0],
+                                    egui::Button::new(RichText::new(main_lbl).color(Color32::WHITE).strong())
+                                        .fill(ACCENT)
+                                        .corner_radius(10.0),
+                                )
+                                .clicked()
+                            {
+                                if self.play_dur_ms == 0 {
+                                    self.start_video(ep);
+                                } else {
+                                    (self.bridge.toggle_play)();
+                                    self.is_playing = !self.is_playing;
+                                }
+                            }
+
+                            ui.add_space(8.0);
+                            if ui
+                                .add_sized([76.0, 38.0], egui::Button::new("+10s").fill(CARD_ALT).corner_radius(10.0))
+                                .clicked()
+                            {
+                                let target = (self.play_pos_ms + 10_000).min(self.play_dur_ms);
+                                (self.bridge.seek_to)(target);
+                            }
+                        });
                     } else {
-                        ui.label(RichText::new("No video selected").size(16.0).color(Color32::WHITE).strong());
-                        ui.label(RichText::new("Pick any video from Home or Files to play.").color(TEXT_MUTED));
+                        ui.label(RichText::new("Select any video from Home or Files to play here.").color(TEXT_MUTED));
                     }
                 });
 
             ui.add_space(10.0);
 
-            // Auto Play / Auto Next Card
             egui::Frame::new()
                 .fill(CARD)
                 .stroke(Stroke::new(1.0, CARD_ALT))
@@ -609,11 +900,11 @@ impl App {
                     });
                 });
 
-            ui.add_space(14.0);
-            ui.label(RichText::new("Queue / Up Next").size(16.0).color(Color32::WHITE).strong());
+            ui.add_space(12.0);
+            ui.label(RichText::new("Playlist Queue").size(16.0).color(Color32::WHITE).strong());
             ui.add_space(6.0);
 
-            for ep in self.episodes.clone().into_iter().take(15) {
+            for ep in self.episodes.clone().into_iter().take(20) {
                 let is_curr = self.now_playing.as_ref().map(|c| c.path == ep.path).unwrap_or(false);
                 egui::Frame::new()
                     .fill(if is_curr { Color32::from_rgb(20, 44, 34) } else { CARD })
@@ -626,7 +917,7 @@ impl App {
                             let name = ep.path.file_stem().and_then(|s| s.to_str()).unwrap_or(&ep.series);
                             ui.label(RichText::new(name).size(13.0).color(Color32::WHITE));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("▶").clicked() {
+                                if ui.add(egui::Button::new("Play").fill(ACCENT).corner_radius(8.0)).clicked() {
                                     self.start_video(ep);
                                 }
                             });
@@ -646,12 +937,11 @@ impl App {
         });
         ui.add_space(8.0);
 
-        // Back & Set Default Root Buttons
         ui.horizontal(|ui| {
             if ui
                 .add_sized(
                     [82.0, 34.0],
-                    egui::Button::new(RichText::new("↩ Back").color(Color32::WHITE))
+                    egui::Button::new(RichText::new("Back").color(Color32::WHITE))
                         .fill(CARD_ALT)
                         .corner_radius(12.0),
                 )
@@ -667,7 +957,7 @@ impl App {
             if ui
                 .add_sized(
                     [155.0, 34.0],
-                    egui::Button::new(RichText::new("📍 Set Default Root").color(Color32::WHITE).strong())
+                    egui::Button::new(RichText::new("Set Default Root").color(Color32::WHITE).strong())
                         .fill(ACCENT)
                         .corner_radius(12.0),
                 )
@@ -685,7 +975,6 @@ impl App {
         ui.label(RichText::new(self.browse_dir.display().to_string()).size(12.0).color(TEXT_MUTED));
         ui.add_space(8.0);
 
-        // Read directory contents
         let mut dirs: Vec<PathBuf> = Vec::new();
         let mut files: Vec<PathBuf> = Vec::new();
 
@@ -703,14 +992,13 @@ impl App {
                 }
             }
         } else {
-            // Permission missing card
             egui::Frame::new()
                 .fill(CARD)
                 .corner_radius(14.0)
                 .inner_margin(14.0)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new("Cannot read this folder (Permission needed)").color(Color32::WHITE).strong());
+                    ui.label(RichText::new("Permission required to read folders").color(Color32::WHITE).strong());
                     ui.add_space(6.0);
                     if ui
                         .add(egui::Button::new("Grant All Files Access").fill(ACCENT).corner_radius(10.0))
@@ -737,14 +1025,14 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("📁").size(18.0).color(ACCENT));
+                            icon_widget(ui, VectorIcon::Folder, 22.0, ACCENT);
                             ui.add_space(6.0);
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(d_name).size(15.0).color(Color32::WHITE).strong());
                                 ui.label(RichText::new(format!("{sub_count} items")).size(12.0).color(TEXT_MUTED));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("Open ›").clicked() {
+                                if ui.small_button("Open").clicked() {
                                     self.browse_dir = d.clone();
                                 }
                             });
@@ -763,12 +1051,12 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("🎬").size(18.0).color(GREEN));
+                            icon_widget(ui, VectorIcon::Play, 20.0, GREEN);
                             ui.add_space(6.0);
                             ui.label(RichText::new(f_name).size(14.0).color(Color32::WHITE));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui
-                                    .add(egui::Button::new("▶ Play").fill(ACCENT).corner_radius(8.0))
+                                    .add(egui::Button::new("Play").fill(ACCENT).corner_radius(8.0))
                                     .clicked()
                                 {
                                     self.start_video(library::parse(&f));
@@ -785,7 +1073,6 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             match self.settings_page {
                 SettingsPage::Menu => {
-                    // Profile Banner Card (matches Astra Settings top card)
                     egui::Frame::new()
                         .fill(CARD)
                         .stroke(Stroke::new(1.0, CARD_ALT))
@@ -811,7 +1098,6 @@ impl App {
 
                     ui.add_space(14.0);
 
-                    // Grouped Settings Rows Card
                     egui::Frame::new()
                         .fill(CARD)
                         .stroke(Stroke::new(1.0, CARD_ALT))
@@ -820,9 +1106,9 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let rows = [
-                                ("🗄", "Storage", "Scan folders, permissions, library paths", SettingsPage::Storage),
-                                ("▶", "Player", "Decoder mode, volume boost, playback", SettingsPage::PlayerConfig),
-                                ("ⓘ", "App info", "Version, updates, Rust engine info", SettingsPage::About),
+                                (VectorIcon::Storage, "Storage", "Scan folders, permissions, library paths", SettingsPage::Storage),
+                                (VectorIcon::Play, "Player", "Decoder mode, volume boost, playback", SettingsPage::PlayerConfig),
+                                (VectorIcon::Info, "App info", "Version, updates, Rust engine info", SettingsPage::About),
                             ];
                             for (icon, title, sub, target) in rows {
                                 ui.horizontal(|ui| {
@@ -831,7 +1117,7 @@ impl App {
                                         .corner_radius(12.0)
                                         .inner_margin(10.0)
                                         .show(ui, |ui| {
-                                            ui.label(RichText::new(icon).size(16.0).color(Color32::WHITE));
+                                            icon_widget(ui, icon, 18.0, Color32::WHITE);
                                         });
                                     ui.add_space(10.0);
                                     ui.vertical(|ui| {
@@ -839,7 +1125,7 @@ impl App {
                                         ui.label(RichText::new(sub).size(12.0).color(TEXT_MUTED));
                                     });
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("›").clicked() {
+                                        if ui.small_button("Open").clicked() {
                                             self.settings_page = target;
                                         }
                                     });
@@ -850,7 +1136,7 @@ impl App {
                 }
 
                 SettingsPage::Storage => {
-                    if ui.small_button("← Back to Settings").clicked() {
+                    if ui.small_button("Back to Settings").clicked() {
                         self.settings_page = SettingsPage::Menu;
                     }
                     ui.add_space(10.0);
@@ -893,7 +1179,7 @@ impl App {
                     for (i, f) in self.store.settings.folders.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(f.display().to_string()).color(Color32::WHITE));
-                            if ui.small_button("✕").clicked() {
+                            if ui.small_button("Remove").clicked() {
                                 remove = Some(i);
                             }
                         });
@@ -906,7 +1192,7 @@ impl App {
                 }
 
                 SettingsPage::PlayerConfig => {
-                    if ui.small_button("← Back to Settings").clicked() {
+                    if ui.small_button("Back to Settings").clicked() {
                         self.settings_page = SettingsPage::Menu;
                     }
                     ui.add_space(10.0);
@@ -929,7 +1215,7 @@ impl App {
                 }
 
                 SettingsPage::About => {
-                    if ui.small_button("← Back to Settings").clicked() {
+                    if ui.small_button("Back to Settings").clicked() {
                         self.settings_page = SettingsPage::Menu;
                     }
                     ui.add_space(10.0);
@@ -955,7 +1241,6 @@ impl eframe::App for App {
         let ppp = ui.ctx().pixels_per_point();
         let insets = (self.bridge.get_insets)(ppp);
 
-        // Top Bar padded below notch / status bar
         let top_frame = egui::Frame::new()
             .fill(TOP_BG)
             .inner_margin(egui::Margin {
@@ -968,7 +1253,6 @@ impl eframe::App for App {
             self.top_header(ui);
         });
 
-        // Bottom 4-Tab Bar (Home, Player, Files, Settings) padded above gesture bar
         let bottom_frame = egui::Frame::new()
             .fill(TOP_BG)
             .inner_margin(egui::Margin {
@@ -981,32 +1265,33 @@ impl eframe::App for App {
             let tab_w = (ui.available_width() - 24.0) / 4.0;
             ui.horizontal(|ui| {
                 for (t, icon, label) in [
-                    (Tab::Home, "⌂", "Home"),
-                    (Tab::Player, "▶", "Player"),
-                    (Tab::Files, "📁", "Files"),
-                    (Tab::Settings, "⚙", "Settings"),
+                    (Tab::Home, VectorIcon::Home, "Home"),
+                    (Tab::Player, VectorIcon::Play, "Player"),
+                    (Tab::Files, VectorIcon::Folder, "Files"),
+                    (Tab::Settings, VectorIcon::Gear, "Settings"),
                 ] {
                     let on = self.tab == t;
                     let col = if on { ACCENT } else { TEXT_MUTED };
-                    ui.vertical(|ui| {
-                        ui.set_width(tab_w);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(format!("{icon}\n{label}")).size(12.0).color(col),
-                                )
-                                .frame(false),
-                            )
-                            .clicked()
-                        {
-                            self.tab = t;
-                        }
-                    });
+                    let (resp, _) = ui.allocate_exact_size(Vec2::new(tab_w, 42.0), Sense::click());
+                    let icon_rect = Rect::from_center_size(
+                        Pos2::new(resp.rect.center().x, resp.rect.min.y + 13.0),
+                        Vec2::splat(20.0),
+                    );
+                    draw_vector_icon(ui.painter(), icon_rect, icon, col);
+                    ui.painter().text(
+                        Pos2::new(resp.rect.center().x, resp.rect.max.y - 8.0),
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        egui::FontId::proportional(11.5),
+                        col,
+                    );
+                    if resp.clicked() {
+                        self.tab = t;
+                    }
                 }
             });
         });
 
-        // Main Content Area
         let main_frame = egui::Frame::new()
             .fill(BG)
             .inner_margin(egui::Margin {

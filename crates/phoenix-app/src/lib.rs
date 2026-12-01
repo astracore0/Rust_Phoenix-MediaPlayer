@@ -1,6 +1,8 @@
-//! Rust Phoenix MediaPlayer: Android NativeActivity & Desktop app.
+//! Rust Phoenix MediaPlayer: Android NativeActivity & Desktop app with in-app video playback.
 mod ui;
 use eframe::egui;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SafeInsets {
@@ -10,21 +12,37 @@ pub struct SafeInsets {
     pub right: f32,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct VideoFrameData {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+    pub pos_ms: u64,
+    pub dur_ms: u64,
+    pub is_playing: bool,
+}
+
 #[derive(Clone)]
 pub struct PlatformBridge {
-    pub request_perm: std::sync::Arc<dyn Fn() + Send + Sync>,
-    pub open_all_files: std::sync::Arc<dyn Fn() + Send + Sync>,
-    pub play_external: std::sync::Arc<dyn Fn(&std::path::Path) + Send + Sync>,
-    pub get_insets: std::sync::Arc<dyn Fn(f32) -> SafeInsets + Send + Sync>,
+    pub request_perm: Arc<dyn Fn() + Send + Sync>,
+    pub open_all_files: Arc<dyn Fn() + Send + Sync>,
+    pub load_video: Arc<dyn Fn(&Path, u64) + Send + Sync>,
+    pub toggle_play: Arc<dyn Fn() + Send + Sync>,
+    pub seek_to: Arc<dyn Fn(u64) + Send + Sync>,
+    pub poll_frame: Arc<dyn Fn() -> Option<VideoFrameData> + Send + Sync>,
+    pub get_insets: Arc<dyn Fn(f32) -> SafeInsets + Send + Sync>,
 }
 
 impl Default for PlatformBridge {
     fn default() -> Self {
         Self {
-            request_perm: std::sync::Arc::new(|| {}),
-            open_all_files: std::sync::Arc::new(|| {}),
-            play_external: std::sync::Arc::new(|_| {}),
-            get_insets: std::sync::Arc::new(|_| SafeInsets::default()),
+            request_perm: Arc::new(|| {}),
+            open_all_files: Arc::new(|| {}),
+            load_video: Arc::new(|_, _| {}),
+            toggle_play: Arc::new(|| {}),
+            seek_to: Arc::new(|_| {}),
+            poll_frame: Arc::new(|| None),
+            get_insets: Arc::new(|_| SafeInsets::default()),
         }
     }
 }
@@ -45,6 +63,265 @@ pub fn run() -> eframe::Result<()> {
         options(),
         Box::new(|cc| Ok(Box::new(ui::App::new(cc, ui::data_file(), PlatformBridge::default())))),
     )
+}
+
+#[cfg(target_os = "android")]
+mod android_player {
+    use super::*;
+    use jni::objects::{GlobalRef, JByteArray, JObject, JValue};
+    use jni::JavaVM;
+    use std::time::Instant;
+
+    pub struct NativeEngine {
+        vm: JavaVM,
+        player: GlobalRef,
+        retriever: GlobalRef,
+        pub current_path: String,
+        pub dur_ms: u64,
+        pub is_playing: bool,
+        pub last_frame: Option<VideoFrameData>,
+        pub last_grab_time: Instant,
+        pub last_grab_pos_ms: u64,
+    }
+
+    impl NativeEngine {
+        pub fn new(app: &android_activity::AndroidApp) -> Option<Self> {
+            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
+            let mut env = vm.attach_current_thread().ok()?;
+
+            let mp_cls = env.find_class("android/media/MediaPlayer").ok()?;
+            let mp_obj = env.new_object(mp_cls, "()V", &[]).ok()?;
+            let player = env.new_global_ref(mp_obj).ok()?;
+
+            let mmr_cls = env.find_class("android/media/MediaMetadataRetriever").ok()?;
+            let mmr_obj = env.new_object(mmr_cls, "()V", &[]).ok()?;
+            let retriever = env.new_global_ref(mmr_obj).ok()?;
+
+            Some(Self {
+                vm,
+                player,
+                retriever,
+                current_path: String::new(),
+                dur_ms: 0,
+                is_playing: false,
+                last_frame: None,
+                last_grab_time: Instant::now(),
+                last_grab_pos_ms: u64::MAX,
+            })
+        }
+
+        pub fn load(&mut self, path: &Path, start_ms: u64) {
+            let path_str = path.to_string_lossy().to_string();
+            let Ok(mut env) = self.vm.attach_current_thread() else { return };
+
+            let _ = env.call_method(self.player.as_obj(), "reset", "()V", &[]);
+            let Ok(jpath) = env.new_string(&path_str) else { return };
+
+            if env
+                .call_method(
+                    self.player.as_obj(),
+                    "setDataSource",
+                    "(Ljava/lang/String;)V",
+                    &[JValue::Object(&jpath)],
+                )
+                .is_err()
+            {
+                let _ = env.exception_clear();
+                return;
+            }
+
+            if env.call_method(self.player.as_obj(), "prepare", "()V", &[]).is_err() {
+                let _ = env.exception_clear();
+                return;
+            }
+
+            let dur = env
+                .call_method(self.player.as_obj(), "getDuration", "()I", &[])
+                .ok()
+                .and_then(|v| v.i().ok())
+                .unwrap_or(0)
+                .max(0) as u64;
+
+            if start_ms > 0 && start_ms < dur {
+                let _ = env.call_method(
+                    self.player.as_obj(),
+                    "seekTo",
+                    "(I)V",
+                    &[JValue::Int(start_ms as i32)],
+                );
+            }
+
+            let _ = env.call_method(self.player.as_obj(), "start", "()V", &[]);
+
+            if env
+                .call_method(
+                    self.retriever.as_obj(),
+                    "setDataSource",
+                    "(Ljava/lang/String;)V",
+                    &[JValue::Object(&jpath)],
+                )
+                .is_err()
+            {
+                let _ = env.exception_clear();
+            }
+
+            self.current_path = path_str;
+            self.dur_ms = dur;
+            self.is_playing = true;
+            self.last_grab_pos_ms = u64::MAX;
+        }
+
+        pub fn toggle(&mut self) {
+            let Ok(mut env) = self.vm.attach_current_thread() else { return };
+            if self.is_playing {
+                let _ = env.call_method(self.player.as_obj(), "pause", "()V", &[]);
+                self.is_playing = false;
+            } else {
+                let _ = env.call_method(self.player.as_obj(), "start", "()V", &[]);
+                self.is_playing = true;
+            }
+        }
+
+        pub fn seek(&mut self, pos_ms: u64) {
+            let Ok(mut env) = self.vm.attach_current_thread() else { return };
+            let target = pos_ms.min(self.dur_ms) as i32;
+            let _ = env.call_method(
+                self.player.as_obj(),
+                "seekTo",
+                "(I)V",
+                &[JValue::Int(target)],
+            );
+            self.last_grab_pos_ms = u64::MAX;
+        }
+
+        pub fn poll(&mut self) -> Option<VideoFrameData> {
+            if self.current_path.is_empty() {
+                return None;
+            }
+            let Ok(mut env) = self.vm.attach_current_thread() else { return self.last_frame.clone() };
+
+            let pos_ms = env
+                .call_method(self.player.as_obj(), "getCurrentPosition", "()I", &[])
+                .ok()
+                .and_then(|v| v.i().ok())
+                .unwrap_or(0)
+                .max(0) as u64;
+
+            let playing = env
+                .call_method(self.player.as_obj(), "isPlaying", "()Z", &[])
+                .ok()
+                .and_then(|v| v.z().ok())
+                .unwrap_or(false);
+            self.is_playing = playing;
+
+            // Update existing frame timestamps immediately
+            if let Some(ref mut f) = self.last_frame {
+                f.pos_ms = pos_ms;
+                f.dur_ms = self.dur_ms;
+                f.is_playing = playing;
+            }
+
+            // Extract decoded video frame at ~12 fps when position advances
+            let should_grab = self.last_grab_pos_ms == u64::MAX
+                || (playing && self.last_grab_time.elapsed().as_millis() >= 80 && pos_ms != self.last_grab_pos_ms);
+
+            if should_grab {
+                self.last_grab_time = Instant::now();
+                self.last_grab_pos_ms = pos_ms;
+
+                let time_us = (pos_ms as i64) * 1000;
+                // OPTION_CLOSEST_SYNC = 2 (fast hardware keyframe/sync decode)
+                let bmp_val = env.call_method(
+                    self.retriever.as_obj(),
+                    "getFrameAtTime",
+                    "(JI)Landroid/graphics/Bitmap;",
+                    &[JValue::Long(time_us), JValue::Int(2)],
+                );
+
+                if let Ok(val) = bmp_val {
+                    if let Ok(bmp) = val.l() {
+                        if !bmp.is_null() {
+                            let orig_w = env.call_method(&bmp, "getWidth", "()I", &[]).ok().and_then(|v| v.i().ok()).unwrap_or(0);
+                            let orig_h = env.call_method(&bmp, "getHeight", "()I", &[]).ok().and_then(|v| v.i().ok()).unwrap_or(0);
+
+                            if orig_w > 0 && orig_h > 0 {
+                                // Scale down to 480p width for smooth 60fps UI texture upload
+                                let target_w = 480i32;
+                                let target_h = ((orig_h as f32 / orig_w as f32) * target_w as f32).max(1.0) as i32;
+
+                                let bmp_cls = env.find_class("android/graphics/Bitmap").ok();
+                                let scaled_bmp = if let Some(cls) = bmp_cls {
+                                    env.call_static_method(
+                                        cls,
+                                        "createScaledBitmap",
+                                        "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;",
+                                        &[
+                                            JValue::Object(&bmp),
+                                            JValue::Int(target_w),
+                                            JValue::Int(target_h),
+                                            JValue::Bool(1),
+                                        ],
+                                    )
+                                    .ok()
+                                    .and_then(|v| v.l().ok())
+                                    .unwrap_or(JObject::null())
+                                } else {
+                                    JObject::null()
+                                };
+
+                                let active_bmp = if !scaled_bmp.is_null() { &scaled_bmp } else { &bmp };
+                                let w = if !scaled_bmp.is_null() { target_w as usize } else { orig_w as usize };
+                                let h = if !scaled_bmp.is_null() { target_h as usize } else { orig_h as usize };
+
+                                let byte_len = (w * h * 4) as i32;
+                                if let (Ok(bb_cls), Ok(jbytes)) = (
+                                    env.find_class("java/nio/ByteBuffer"),
+                                    env.new_byte_array(byte_len),
+                                ) {
+                                    if let Ok(buf_val) = env.call_static_method(
+                                        bb_cls,
+                                        "wrap",
+                                        "([B)Ljava/nio/ByteBuffer;",
+                                        &[JValue::Object(&jbytes)],
+                                    ) {
+                                        if let Ok(buf_obj) = buf_val.l() {
+                                            let _ = env.call_method(
+                                                active_bmp,
+                                                "copyPixelsToBuffer",
+                                                "(Ljava/nio/Buffer;)V",
+                                                &[JValue::Object(&buf_obj)],
+                                            );
+                                            let mut raw = vec![0i8; byte_len as usize];
+                                            if env.get_byte_array_region(&jbytes, 0, &mut raw).is_ok() {
+                                                let rgba: Vec<u8> = raw.into_iter().map(|b| b as u8).collect();
+                                                self.last_frame = Some(VideoFrameData {
+                                                    width: w,
+                                                    height: h,
+                                                    rgba,
+                                                    pos_ms,
+                                                    dur_ms: self.dur_ms,
+                                                    is_playing: playing,
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if !scaled_bmp.is_null() {
+                                    let _ = env.call_method(&scaled_bmp, "recycle", "()V", &[]);
+                                }
+                            }
+                            let _ = env.call_method(&bmp, "recycle", "()V", &[]);
+                        }
+                    }
+                } else {
+                    let _ = env.exception_clear();
+                }
+            }
+
+            self.last_frame.clone()
+        }
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -108,59 +385,6 @@ pub fn open_all_files_settings(app: &android_activity::AndroidApp) {
 }
 
 #[cfg(target_os = "android")]
-pub fn launch_android_video(app: &android_activity::AndroidApp, path: &std::path::Path) {
-    use jni::objects::{JObject, JValue};
-    use jni::JavaVM;
-
-    let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }) else { return };
-    let Ok(mut env) = vm.attach_current_thread() else { return };
-    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-
-    // Allow file:// URI exposure across intents on modern Android
-    if let Ok(sb_cls) = env.find_class("android/os/StrictMode") {
-        let _ = env.call_static_method(sb_cls, "disableDeathOnFileUriExposure", "()V", &[]);
-    }
-
-    let Ok(intent_cls) = env.find_class("android/content/Intent") else { return };
-    let Ok(uri_cls) = env.find_class("android/net/Uri") else { return };
-    let Ok(file_cls) = env.find_class("java/io/File") else { return };
-
-    let Ok(action_view) = env.new_string("android.intent.action.VIEW") else { return };
-    let Ok(path_jstr) = env.new_string(path.to_string_lossy().as_ref()) else { return };
-    let Ok(mime_jstr) = env.new_string("video/*") else { return };
-
-    let Ok(file_obj) = env.new_object(file_cls, "(Ljava/lang/String;)V", &[JValue::Object(&path_jstr)]) else { return };
-    let Ok(uri_val) = env.call_static_method(
-        uri_cls,
-        "fromFile",
-        "(Ljava/io/File;)Landroid/net/Uri;",
-        &[JValue::Object(&file_obj)],
-    ) else { return };
-    let Ok(uri_obj) = uri_val.l() else { return };
-
-    let Ok(intent) = env.new_object(intent_cls, "(Ljava/lang/String;)V", &[JValue::Object(&action_view)]) else { return };
-    let _ = env.call_method(
-        &intent,
-        "setDataAndType",
-        "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
-        &[JValue::Object(&uri_obj), JValue::Object(&mime_jstr)],
-    );
-    let _ = env.call_method(
-        &intent,
-        "addFlags",
-        "(I)Landroid/content/Intent;",
-        &[JValue::Int(1)], // FLAG_GRANT_READ_URI_PERMISSION
-    );
-
-    let _ = env.call_method(
-        &activity,
-        "startActivity",
-        "(Landroid/content/Intent;)V",
-        &[JValue::Object(&intent)],
-    );
-}
-
-#[cfg(target_os = "android")]
 pub fn android_insets(app: &android_activity::AndroidApp, ppp: f32) -> SafeInsets {
     let rect = app.content_rect();
     let Some(win) = app.native_window() else {
@@ -196,16 +420,50 @@ fn android_main(app: android_activity::AndroidApp) {
         .map(|p| p.join("phoenix.json"))
         .unwrap_or_else(|| "phoenix.json".into());
 
+    let engine = Arc::new(Mutex::new(android_player::NativeEngine::new(&app)));
+
     let app_perm = app.clone();
     let app_all = app.clone();
-    let app_play = app.clone();
     let app_ins = app.clone();
 
+    let eng_load = engine.clone();
+    let eng_tog = engine.clone();
+    let eng_seek = engine.clone();
+    let eng_poll = engine.clone();
+
     let bridge = PlatformBridge {
-        request_perm: std::sync::Arc::new(move || request_android_storage_permission(&app_perm)),
-        open_all_files: std::sync::Arc::new(move || open_all_files_settings(&app_all)),
-        play_external: std::sync::Arc::new(move |p| launch_android_video(&app_play, p)),
-        get_insets: std::sync::Arc::new(move |ppp| android_insets(&app_ins, ppp)),
+        request_perm: Arc::new(move || request_android_storage_permission(&app_perm)),
+        open_all_files: Arc::new(move || open_all_files_settings(&app_all)),
+        load_video: Arc::new(move |p, ms| {
+            if let Ok(mut guard) = eng_load.lock() {
+                if let Some(ref mut e) = *guard {
+                    e.load(p, ms);
+                }
+            }
+        }),
+        toggle_play: Arc::new(move || {
+            if let Ok(mut guard) = eng_tog.lock() {
+                if let Some(ref mut e) = *guard {
+                    e.toggle();
+                }
+            }
+        }),
+        seek_to: Arc::new(move |ms| {
+            if let Ok(mut guard) = eng_seek.lock() {
+                if let Some(ref mut e) = *guard {
+                    e.seek(ms);
+                }
+            }
+        }),
+        poll_frame: Arc::new(move || {
+            if let Ok(mut guard) = eng_poll.lock() {
+                if let Some(ref mut e) = *guard {
+                    return e.poll();
+                }
+            }
+            None
+        }),
+        get_insets: Arc::new(move |ppp| android_insets(&app_ins, ppp)),
     };
 
     let mut o = options();
