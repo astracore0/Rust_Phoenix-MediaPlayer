@@ -1,6 +1,6 @@
 use crate::PlatformBridge;
 use eframe::egui::{self, Color32, RichText, Stroke};
-use phoenix_core::{library, store::{Progress, Store}};
+use phoenix_core::{library, store::Store};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -135,14 +135,7 @@ impl App {
         self.tab = Tab::Player;
 
         // Save initial progress entry
-        self.store.progress.insert(
-            ep.path.clone(),
-            Progress {
-                pos_ms: prev_pos.max(1000),
-                dur_ms: self.play_dur_ms,
-                updated_unix: 1_700_000_000,
-            },
-        );
+        self.store.record(&ep.path, prev_pos.max(6000), self.play_dur_ms, 1_700_000_000);
         let _ = self.store.save();
 
         // Launch Android hardware/system video player intent on mobile
@@ -291,7 +284,7 @@ impl App {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.search_query)
                                 .desired_width(ui.available_width() - 88.0)
-                                .frame(false)
+                                .frame(egui::Frame::NONE)
                                 .hint_text("Search anime, episode, playlist..."),
                         );
                     });
@@ -972,7 +965,7 @@ impl eframe::App for App {
                 top: insets.top as i8,
                 bottom: 0,
             });
-        egui::Panel::top("header").frame(top_frame).show_inside(ui, |ui| {
+        egui::Panel::top("header").frame(top_frame).show(ui, |ui| {
             self.top_header(ui);
         });
 
@@ -985,7 +978,7 @@ impl eframe::App for App {
                 top: 8,
                 bottom: (8.0 + insets.bottom) as i8,
             });
-        egui::Panel::bottom("nav").frame(bottom_frame).show_inside(ui, |ui| {
+        egui::Panel::bottom("nav").frame(bottom_frame).show(ui, |ui| {
             let tab_w = (ui.available_width() - 24.0) / 4.0;
             ui.horizontal(|ui| {
                 for (t, icon, label) in [
@@ -1023,7 +1016,7 @@ impl eframe::App for App {
                 top: 10,
                 bottom: 10,
             });
-        egui::CentralPanel::default().frame(main_frame).show_inside(ui, |ui| match self.tab {
+        egui::CentralPanel::default().frame(main_frame).show(ui, |ui| match self.tab {
             Tab::Home => self.home_screen(ui),
             Tab::Player => self.player_screen(ui),
             Tab::Files => self.files_screen(ui),
