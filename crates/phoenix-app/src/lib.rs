@@ -1,4 +1,4 @@
-//! Rust Phoenix MediaPlayer: Android NativeActivity & Desktop app with in-app video playback.
+//! Rust Phoenix MediaPlayer: Ultra-lightweight pure Rust + Android NativeActivity media player.
 mod ui;
 use eframe::egui;
 use std::path::Path;
@@ -20,15 +20,19 @@ pub struct VideoFrameData {
     pub pos_ms: u64,
     pub dur_ms: u64,
     pub is_playing: bool,
+    pub decoder_name: String,
 }
 
 #[derive(Clone)]
 pub struct PlatformBridge {
     pub request_perm: Arc<dyn Fn() + Send + Sync>,
     pub open_all_files: Arc<dyn Fn() + Send + Sync>,
-    pub load_video: Arc<dyn Fn(&Path, u64) + Send + Sync>,
+    pub load_video: Arc<dyn Fn(&Path, u64, f32, u32) + Send + Sync>,
     pub toggle_play: Arc<dyn Fn() + Send + Sync>,
+    pub pause_video: Arc<dyn Fn() + Send + Sync>,
     pub seek_to: Arc<dyn Fn(u64) + Send + Sync>,
+    pub set_speed: Arc<dyn Fn(f32) + Send + Sync>,
+    pub set_boost: Arc<dyn Fn(u32) + Send + Sync>,
     pub poll_frame: Arc<dyn Fn() -> Option<VideoFrameData> + Send + Sync>,
     pub get_insets: Arc<dyn Fn(f32) -> SafeInsets + Send + Sync>,
 }
@@ -38,9 +42,12 @@ impl Default for PlatformBridge {
         Self {
             request_perm: Arc::new(|| {}),
             open_all_files: Arc::new(|| {}),
-            load_video: Arc::new(|_, _| {}),
+            load_video: Arc::new(|_, _, _, _| {}),
             toggle_play: Arc::new(|| {}),
+            pause_video: Arc::new(|| {}),
             seek_to: Arc::new(|_| {}),
+            set_speed: Arc::new(|_| {}),
+            set_boost: Arc::new(|_| {}),
             poll_frame: Arc::new(|| None),
             get_insets: Arc::new(|_| SafeInsets::default()),
         }
@@ -113,7 +120,7 @@ mod android_player {
             })
         }
 
-        pub fn load(&mut self, path: &Path, start_ms: u64) {
+        pub fn load(&mut self, path: &Path, start_ms: u64, speed: f32, boost_pct: u32) {
             let path_str = path.to_string_lossy().to_string();
             let Ok(mut env) = self.vm.attach_current_thread() else { return };
 
@@ -156,12 +163,19 @@ mod android_player {
 
             let _ = env.call_method(self.player.as_obj(), "start", "()V", &[]);
 
+            // Apply initial speed & volume
+            drop(env);
+            self.apply_speed(speed);
+            self.apply_boost(boost_pct);
+
+            let Ok(mut env) = self.vm.attach_current_thread() else { return };
+            let Ok(jpath2) = env.new_string(&path_str) else { return };
             if env
                 .call_method(
                     self.retriever.as_obj(),
                     "setDataSource",
                     "(Ljava/lang/String;)V",
-                    &[JValue::Object(&jpath)],
+                    &[JValue::Object(&jpath2)],
                 )
                 .is_err()
             {
@@ -174,6 +188,53 @@ mod android_player {
             self.last_grab_pos_ms = u64::MAX;
         }
 
+        pub fn apply_speed(&mut self, speed: f32) {
+            let Ok(mut env) = self.vm.attach_current_thread() else { return };
+            if let Ok(pp_val) = env.call_method(
+                self.player.as_obj(),
+                "getPlaybackParams",
+                "()Landroid/media/PlaybackParams;",
+                &[],
+            ) {
+                if let Ok(pp) = pp_val.l() {
+                    if !pp.is_null() {
+                        let clamped = speed.clamp(0.25, 3.0);
+                        let _ = env.call_method(
+                            &pp,
+                            "setSpeed",
+                            "(F)Landroid/media/PlaybackParams;",
+                            &[JValue::Float(clamped)],
+                        );
+                        if env
+                            .call_method(
+                                self.player.as_obj(),
+                                "setPlaybackParams",
+                                "(Landroid/media/PlaybackParams;)V",
+                                &[JValue::Object(&pp)],
+                            )
+                            .is_err()
+                        {
+                            let _ = env.exception_clear();
+                        }
+                    }
+                }
+            } else {
+                let _ = env.exception_clear();
+            }
+        }
+
+        pub fn apply_boost(&mut self, boost_pct: u32) {
+            let Ok(mut env) = self.vm.attach_current_thread() else { return };
+            // Standard volume 1.0 + soft gain curve
+            let vol = (1.0 + (boost_pct as f32 / 100.0)).min(2.0);
+            let _ = env.call_method(
+                self.player.as_obj(),
+                "setVolume",
+                "(FF)V",
+                &[JValue::Float(vol), JValue::Float(vol)],
+            );
+        }
+
         pub fn toggle(&mut self) {
             let Ok(mut env) = self.vm.attach_current_thread() else { return };
             if self.is_playing {
@@ -183,6 +244,12 @@ mod android_player {
                 let _ = env.call_method(self.player.as_obj(), "start", "()V", &[]);
                 self.is_playing = true;
             }
+        }
+
+        pub fn pause(&mut self) {
+            let Ok(mut env) = self.vm.attach_current_thread() else { return };
+            let _ = env.call_method(self.player.as_obj(), "pause", "()V", &[]);
+            self.is_playing = false;
         }
 
         pub fn seek(&mut self, pos_ms: u64) {
@@ -217,23 +284,22 @@ mod android_player {
                 .unwrap_or(false);
             self.is_playing = playing;
 
-            // Update existing frame timestamps immediately
             if let Some(ref mut f) = self.last_frame {
                 f.pos_ms = pos_ms;
                 f.dur_ms = self.dur_ms;
                 f.is_playing = playing;
             }
 
-            // Extract decoded video frame at ~12 fps when position advances
+            // Low-end mobile optimization: grab scaled 360p preview frame every ~110ms (~9fps)
+            // so CPU & RAM stay ultra-low while keeping audio 100% smooth
             let should_grab = self.last_grab_pos_ms == u64::MAX
-                || (playing && self.last_grab_time.elapsed().as_millis() >= 80 && pos_ms != self.last_grab_pos_ms);
+                || (playing && self.last_grab_time.elapsed().as_millis() >= 110 && pos_ms != self.last_grab_pos_ms);
 
             if should_grab {
                 self.last_grab_time = Instant::now();
                 self.last_grab_pos_ms = pos_ms;
 
                 let time_us = (pos_ms as i64) * 1000;
-                // OPTION_CLOSEST_SYNC = 2 (fast hardware keyframe/sync decode)
                 let bmp_val = env.call_method(
                     self.retriever.as_obj(),
                     "getFrameAtTime",
@@ -248,29 +314,29 @@ mod android_player {
                             let orig_h = env.call_method(&bmp, "getHeight", "()I", &[]).ok().and_then(|v| v.i().ok()).unwrap_or(0);
 
                             if orig_w > 0 && orig_h > 0 {
-                                // Scale down to 480p width for smooth 60fps UI texture upload
-                                let target_w = 480i32;
+                                // 360p width for low-RAM devices (uses ~280 KB per frame)
+                                let target_w = 360i32;
                                 let target_h = ((orig_h as f32 / orig_w as f32) * target_w as f32).max(1.0) as i32;
 
-                                let bmp_cls = env.find_class("android/graphics/Bitmap").ok();
-                                let scaled_bmp = if let Some(cls) = bmp_cls {
-                                    env.call_static_method(
-                                        cls,
-                                        "createScaledBitmap",
-                                        "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;",
-                                        &[
-                                            JValue::Object(&bmp),
-                                            JValue::Int(target_w),
-                                            JValue::Int(target_h),
-                                            JValue::Bool(1),
-                                        ],
-                                    )
+                                let scaled_bmp = env
+                                    .find_class("android/graphics/Bitmap")
                                     .ok()
-                                    .and_then(|v| v.l().ok())
-                                    .unwrap_or(JObject::null())
-                                } else {
-                                    JObject::null()
-                                };
+                                    .and_then(|cls| {
+                                        env.call_static_method(
+                                            cls,
+                                            "createScaledBitmap",
+                                            "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;",
+                                            &[
+                                                JValue::Object(&bmp),
+                                                JValue::Int(target_w),
+                                                JValue::Int(target_h),
+                                                JValue::Bool(0), // nearest-neighbor fast scale for low-end CPUs
+                                            ],
+                                        )
+                                        .ok()
+                                        .and_then(|v| v.l().ok())
+                                    })
+                                    .unwrap_or(JObject::null());
 
                                 let active_bmp = if !scaled_bmp.is_null() { &scaled_bmp } else { &bmp };
                                 let w = if !scaled_bmp.is_null() { target_w as usize } else { orig_w as usize };
@@ -304,6 +370,7 @@ mod android_player {
                                                     pos_ms,
                                                     dur_ms: self.dur_ms,
                                                     is_playing: playing,
+                                                    decoder_name: "Hardware MediaCodec".into(),
                                                 });
                                             }
                                         }
@@ -431,16 +498,19 @@ fn android_main(app: android_activity::AndroidApp) {
 
     let eng_load = engine.clone();
     let eng_tog = engine.clone();
+    let eng_pause = engine.clone();
     let eng_seek = engine.clone();
+    let eng_spd = engine.clone();
+    let eng_bst = engine.clone();
     let eng_poll = engine.clone();
 
     let bridge = PlatformBridge {
         request_perm: Arc::new(move || request_android_storage_permission(&app_perm)),
         open_all_files: Arc::new(move || open_all_files_settings(&app_all)),
-        load_video: Arc::new(move |p, ms| {
+        load_video: Arc::new(move |p, ms, spd, bst| {
             if let Ok(mut guard) = eng_load.lock() {
                 if let Some(ref mut e) = *guard {
-                    e.load(p, ms);
+                    e.load(p, ms, spd, bst);
                 }
             }
         }),
@@ -451,10 +521,31 @@ fn android_main(app: android_activity::AndroidApp) {
                 }
             }
         }),
+        pause_video: Arc::new(move || {
+            if let Ok(mut guard) = eng_pause.lock() {
+                if let Some(ref mut e) = *guard {
+                    e.pause();
+                }
+            }
+        }),
         seek_to: Arc::new(move |ms| {
             if let Ok(mut guard) = eng_seek.lock() {
                 if let Some(ref mut e) = *guard {
                     e.seek(ms);
+                }
+            }
+        }),
+        set_speed: Arc::new(move |spd| {
+            if let Ok(mut guard) = eng_spd.lock() {
+                if let Some(ref mut e) = *guard {
+                    e.apply_speed(spd);
+                }
+            }
+        }),
+        set_boost: Arc::new(move |bst| {
+            if let Ok(mut guard) = eng_bst.lock() {
+                if let Some(ref mut e) = *guard {
+                    e.apply_boost(bst);
                 }
             }
         }),

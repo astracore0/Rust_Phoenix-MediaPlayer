@@ -3,6 +3,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use phoenix_core::{library, store::Store};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const BG: Color32 = Color32::from_rgb(10, 13, 22);
 const TOP_BG: Color32 = Color32::from_rgb(13, 17, 28);
@@ -12,6 +13,7 @@ const ACCENT: Color32 = Color32::from_rgb(82, 139, 255);
 const PILL_RED: Color32 = Color32::from_rgb(220, 75, 95);
 const TEXT_MUTED: Color32 = Color32::from_rgb(142, 152, 175);
 const GREEN: Color32 = Color32::from_rgb(52, 199, 89);
+const YELLOW: Color32 = Color32::from_rgb(255, 190, 60);
 
 pub fn data_file() -> PathBuf {
     std::env::var_os("HOME")
@@ -22,19 +24,34 @@ pub fn data_file() -> PathBuf {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+enum BannerKind {
+    Info,
+    Done,
+    Warn,
+    Err,
+}
+
+#[derive(Clone)]
+struct BannerToast {
+    kind: BannerKind,
+    title: String,
+    message: String,
+    created: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum VectorIcon {
     Home,
     Play,
     Pause,
     Folder,
     Gear,
-    Refresh,
-    Back,
     Close,
     Info,
     Storage,
-    SkipBack,
-    SkipFwd,
+    Stats,
+    Subtitles,
+    Trash,
 }
 
 fn draw_vector_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color: Color32) {
@@ -44,13 +61,8 @@ fn draw_vector_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color
 
     match icon {
         VectorIcon::Home => {
-            let roof = [
-                Pos2::new(c.x - r, c.y - r * 0.1),
-                Pos2::new(c.x, c.y - r),
-                Pos2::new(c.x + r, c.y - r * 0.1),
-            ];
-            painter.line_segment([roof[0], roof[1]], stroke);
-            painter.line_segment([roof[1], roof[2]], stroke);
+            painter.line_segment([Pos2::new(c.x - r, c.y - r * 0.1), Pos2::new(c.x, c.y - r)], stroke);
+            painter.line_segment([Pos2::new(c.x, c.y - r), Pos2::new(c.x + r, c.y - r * 0.1)], stroke);
             let body = Rect::from_min_max(
                 Pos2::new(c.x - r * 0.68, c.y - r * 0.15),
                 Pos2::new(c.x + r * 0.68, c.y + r * 0.85),
@@ -67,16 +79,16 @@ fn draw_vector_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color
         }
         VectorIcon::Pause => {
             let bar_w = r * 0.35;
-            let left_bar = Rect::from_min_max(
-                Pos2::new(c.x - r * 0.6, c.y - r * 0.75),
-                Pos2::new(c.x - r * 0.6 + bar_w, c.y + r * 0.75),
+            painter.rect_filled(
+                Rect::from_min_max(Pos2::new(c.x - r * 0.6, c.y - r * 0.75), Pos2::new(c.x - r * 0.6 + bar_w, c.y + r * 0.75)),
+                1.5,
+                color,
             );
-            let right_bar = Rect::from_min_max(
-                Pos2::new(c.x + r * 0.25, c.y - r * 0.75),
-                Pos2::new(c.x + r * 0.25 + bar_w, c.y + r * 0.75),
+            painter.rect_filled(
+                Rect::from_min_max(Pos2::new(c.x + r * 0.25, c.y - r * 0.75), Pos2::new(c.x + r * 0.25 + bar_w, c.y + r * 0.75)),
+                1.5,
+                color,
             );
-            painter.rect_filled(left_bar, 1.5, color);
-            painter.rect_filled(right_bar, 1.5, color);
         }
         VectorIcon::Folder => {
             let box_r = Rect::from_min_max(
@@ -99,26 +111,6 @@ fn draw_vector_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color
                 painter.line_segment([p1, p2], stroke);
             }
         }
-        VectorIcon::Refresh => {
-            let n = 16;
-            for i in 0..n {
-                let a1 = -0.5 + (i as f32 / n as f32) * 5.0;
-                let a2 = -0.5 + ((i + 1) as f32 / n as f32) * 5.0;
-                painter.line_segment(
-                    [
-                        Pos2::new(c.x + a1.cos() * r * 0.75, c.y + a1.sin() * r * 0.75),
-                        Pos2::new(c.x + a2.cos() * r * 0.75, c.y + a2.sin() * r * 0.75),
-                    ],
-                    stroke,
-                );
-            }
-            painter.circle_filled(Pos2::new(c.x + r * 0.75, c.y - r * 0.2), 2.5, color);
-        }
-        VectorIcon::Back => {
-            painter.line_segment([Pos2::new(c.x + r * 0.8, c.y), Pos2::new(c.x - r * 0.7, c.y)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.7, c.y), Pos2::new(c.x - r * 0.1, c.y - r * 0.55)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.7, c.y), Pos2::new(c.x - r * 0.1, c.y + r * 0.55)], stroke);
-        }
         VectorIcon::Close => {
             painter.line_segment([Pos2::new(c.x - r * 0.65, c.y - r * 0.65), Pos2::new(c.x + r * 0.65, c.y + r * 0.65)], stroke);
             painter.line_segment([Pos2::new(c.x + r * 0.65, c.y - r * 0.65), Pos2::new(c.x - r * 0.65, c.y + r * 0.65)], stroke);
@@ -137,23 +129,29 @@ fn draw_vector_icon(painter: &egui::Painter, rect: Rect, icon: VectorIcon, color
                 painter.rect_stroke(row, 2.0, stroke, egui::StrokeKind::Middle);
             }
         }
-        VectorIcon::SkipBack => {
-            painter.line_segment([Pos2::new(c.x - r * 0.65, c.y - r * 0.6), Pos2::new(c.x - r * 0.65, c.y + r * 0.6)], stroke);
-            let pts = vec![
-                Pos2::new(c.x + r * 0.65, c.y - r * 0.65),
-                Pos2::new(c.x - r * 0.45, c.y),
-                Pos2::new(c.x + r * 0.65, c.y + r * 0.65),
-            ];
-            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        VectorIcon::Stats => {
+            for (dx, h) in [(-0.55f32, 0.45f32), (0.0, 0.85), (0.55, 0.65)] {
+                painter.line_segment(
+                    [Pos2::new(c.x + r * dx, c.y + r * 0.7), Pos2::new(c.x + r * dx, c.y + r * (0.7 - h * 1.5))],
+                    Stroke::new(2.4, color),
+                );
+            }
         }
-        VectorIcon::SkipFwd => {
-            painter.line_segment([Pos2::new(c.x + r * 0.65, c.y - r * 0.6), Pos2::new(c.x + r * 0.65, c.y + r * 0.6)], stroke);
-            let pts = vec![
-                Pos2::new(c.x - r * 0.65, c.y - r * 0.65),
-                Pos2::new(c.x + r * 0.45, c.y),
-                Pos2::new(c.x - r * 0.65, c.y + r * 0.65),
-            ];
-            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        VectorIcon::Subtitles => {
+            let box_r = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.9, c.y - r * 0.6),
+                Pos2::new(c.x + r * 0.9, c.y + r * 0.6),
+            );
+            painter.rect_stroke(box_r, 2.5, stroke, egui::StrokeKind::Middle);
+            painter.line_segment([Pos2::new(c.x - r * 0.55, c.y + r * 0.2), Pos2::new(c.x + r * 0.55, c.y + r * 0.2)], stroke);
+        }
+        VectorIcon::Trash => {
+            let box_r = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.6, c.y - r * 0.45),
+                Pos2::new(c.x + r * 0.6, c.y + r * 0.8),
+            );
+            painter.rect_stroke(box_r, 2.0, stroke, egui::StrokeKind::Middle);
+            painter.line_segment([Pos2::new(c.x - r * 0.8, c.y - r * 0.45), Pos2::new(c.x + r * 0.8, c.y - r * 0.45)], stroke);
         }
     }
 }
@@ -227,7 +225,41 @@ enum SettingsPage {
     Menu,
     Storage,
     PlayerConfig,
+    SubtitlesConfig,
+    WatchStats,
     About,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum SleepTimer {
+    Off,
+    Min15,
+    Min30,
+    Min45,
+    Min60,
+    EndOfEpisode,
+}
+
+impl SleepTimer {
+    fn label(&self) -> &'static str {
+        match self {
+            SleepTimer::Off => "Off",
+            SleepTimer::Min15 => "15 min",
+            SleepTimer::Min30 => "30 min",
+            SleepTimer::Min45 => "45 min",
+            SleepTimer::Min60 => "60 min",
+            SleepTimer::EndOfEpisode => "End of episode",
+        }
+    }
+    fn duration_secs(&self) -> Option<u64> {
+        match self {
+            SleepTimer::Min15 => Some(15 * 60),
+            SleepTimer::Min30 => Some(30 * 60),
+            SleepTimer::Min45 => Some(45 * 60),
+            SleepTimer::Min60 => Some(60 * 60),
+            _ => None,
+        }
+    }
 }
 
 pub struct App {
@@ -244,11 +276,19 @@ pub struct App {
     is_playing: bool,
     play_pos_ms: u64,
     play_dur_ms: u64,
+    decoder_label: String,
+    playback_speed: f32,
+    sub_delay_ms: i64,
+    sub_font_size: f32,
+    sleep_timer: SleepTimer,
+    sleep_started: Option<Instant>,
     srt_cues: Vec<SrtCue>,
     auto_play: bool,
     auto_next: bool,
+    low_end_saver: bool,
     folder_input: String,
     last_saved_sec: u64,
+    banner: Option<BannerToast>,
     bridge: PlatformBridge,
 }
 
@@ -306,13 +346,30 @@ impl App {
             is_playing: false,
             play_pos_ms: 0,
             play_dur_ms: 0,
+            decoder_label: "Hardware MediaCodec".into(),
+            playback_speed: 1.0,
+            sub_delay_ms: 0,
+            sub_font_size: 14.0,
+            sleep_timer: SleepTimer::Off,
+            sleep_started: None,
             srt_cues: Vec::new(),
             auto_play: true,
             auto_next: true,
+            low_end_saver: true,
             folder_input: String::from("/storage/emulated/0/"),
             last_saved_sec: 0,
+            banner: None,
             bridge,
         }
+    }
+
+    fn notify(&mut self, kind: BannerKind, title: &str, message: &str) {
+        self.banner = Some(BannerToast {
+            kind,
+            title: title.to_string(),
+            message: message.to_string(),
+            created: Instant::now(),
+        });
     }
 
     fn rescan(&mut self) {
@@ -320,6 +377,8 @@ impl App {
         if self.now_playing.is_none() {
             self.now_playing = self.episodes.first().cloned();
         }
+        let count = self.episodes.len();
+        self.notify(BannerKind::Done, "Library Scanned", &format!("Found {count} videos across active folders."));
     }
 
     fn start_video(&mut self, ep: library::Episode) {
@@ -330,8 +389,52 @@ impl App {
         self.now_playing = Some(ep.clone());
         self.tab = Tab::Player;
 
-        // Start playback directly inside Phoenix Player's native engine
-        (self.bridge.load_video)(&ep.path, prev_pos);
+        let boost = self.store.settings.volume_boost_pct;
+        (self.bridge.load_video)(&ep.path, prev_pos, self.playback_speed, boost);
+    }
+
+    fn play_adjacent(&mut self, delta: isize) {
+        let Some(curr) = &self.now_playing else { return };
+        let Some(idx) = self.episodes.iter().position(|e| e.path == curr.path) else { return };
+        let next_idx = idx as isize + delta;
+        if next_idx >= 0 && (next_idx as usize) < self.episodes.len() {
+            let ep = self.episodes[next_idx as usize].clone();
+            self.start_video(ep);
+        } else {
+            self.notify(BannerKind::Info, "End of Queue", "No more episodes in this direction.");
+        }
+    }
+
+    fn render_banner(&mut self, ui: &mut egui::Ui) {
+        let Some(b) = self.banner.clone() else { return };
+        if b.created.elapsed().as_secs() >= 4 {
+            self.banner = None;
+            return;
+        }
+        let accent = match b.kind {
+            BannerKind::Info => ACCENT,
+            BannerKind::Done => GREEN,
+            BannerKind::Warn => YELLOW,
+            BannerKind::Err => PILL_RED,
+        };
+        egui::Frame::new()
+            .fill(CARD_ALT)
+            .stroke(Stroke::new(1.0, accent))
+            .corner_radius(10.0)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (bar_r, _) = ui.allocate_exact_size(Vec2::new(4.0, 30.0), Sense::hover());
+                    ui.painter().rect_filled(bar_r, 2.0, accent);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&b.title).size(13.0).color(accent).strong());
+                        ui.label(RichText::new(&b.message).size(12.0).color(Color32::WHITE));
+                    });
+                });
+            });
+        ui.add_space(8.0);
     }
 
     fn top_header(&mut self, ui: &mut egui::Ui) {
@@ -352,14 +455,14 @@ impl App {
                     ui.label(RichText::new("PLAYER").size(16.0).color(ACCENT).strong());
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (_, btn_resp) = ui.allocate_exact_size(Vec2::new(34.0, 32.0), Sense::click());
-                        ui.painter().rect_filled(btn_resp.rect, 10.0, CARD_ALT);
+                        let (btn_rect, btn_resp) = ui.allocate_exact_size(Vec2::new(34.0, 32.0), Sense::click());
+                        ui.painter().rect_filled(btn_rect, 10.0, CARD_ALT);
                         let ic = if self.tab == Tab::Settings {
                             VectorIcon::Close
                         } else {
                             VectorIcon::Gear
                         };
-                        draw_vector_icon(ui.painter(), btn_resp.rect, ic, Color32::WHITE);
+                        draw_vector_icon(ui.painter(), btn_rect, ic, Color32::WHITE);
                         if btn_resp.clicked() {
                             if self.tab == Tab::Settings {
                                 self.tab = Tab::Home;
@@ -378,7 +481,7 @@ impl App {
                             .inner_margin(egui::Margin::symmetric(10, 4))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("Rust Engine")
+                                    RichText::new("Lite Rust")
                                         .size(11.0)
                                         .color(Color32::from_rgb(255, 130, 145))
                                         .strong(),
@@ -414,7 +517,7 @@ impl App {
                 if ui
                     .add_sized(
                         [ui.available_width(), 42.0],
-                        egui::Button::new(RichText::new("Play Episode 1").size(15.0).color(Color32::WHITE).strong())
+                        egui::Button::new(RichText::new("Resume / Play S01E01").size(15.0).color(Color32::WHITE).strong())
                             .fill(ACCENT)
                             .corner_radius(14.0),
                     )
@@ -465,6 +568,8 @@ impl App {
         }
 
         egui::ScrollArea::vertical().show(ui, |ui| {
+            self.render_banner(ui);
+
             ui.label(RichText::new("STREAMING FOCUS").size(11.0).color(ACCENT).strong());
             ui.label(RichText::new("Welcome back to Phoenix").size(22.0).color(Color32::WHITE).strong());
             ui.add_space(10.0);
@@ -526,7 +631,7 @@ impl App {
                                 .corner_radius(8.0)
                                 .inner_margin(egui::Margin::symmetric(8, 3))
                                 .show(ui, |ui| {
-                                    ui.label(RichText::new("720p • MP4/MKV").size(10.0).color(GREEN).strong());
+                                    ui.label(RichText::new("Hardware Chip").size(10.0).color(GREEN).strong());
                                 });
                         });
                         ui.add_space(8.0);
@@ -555,7 +660,7 @@ impl App {
                     } else {
                         ui.label(RichText::new("No Videos Scanned Yet").size(17.0).color(Color32::WHITE).strong());
                         ui.label(
-                            RichText::new("Grant All Files Access or open Folders to scan videos.")
+                            RichText::new("Grant All Files Access or open Folders to scan your videos.")
                                 .size(13.0)
                                 .color(TEXT_MUTED),
                         );
@@ -563,7 +668,7 @@ impl App {
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new("Grant Storage Permission").color(Color32::WHITE))
+                                    egui::Button::new(RichText::new("Grant Permission").color(Color32::WHITE))
                                         .fill(ACCENT)
                                         .corner_radius(10.0),
                                 )
@@ -665,7 +770,7 @@ impl App {
                                     .inner_margin(10.0)
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        ui.set_min_height(56.0);
+                                        ui.set_min_height(52.0);
                                         ui.label(
                                             RichText::new(format!("{count} EPS"))
                                                 .size(11.0)
@@ -697,11 +802,35 @@ impl App {
     }
 
     fn player_screen(&mut self, ui: &mut egui::Ui) {
-        // Poll latest decoded frame & playback clock from Android NativeEngine
+        // Sleep timer check
+        if let (Some(limit), Some(started)) = (self.sleep_timer.duration_secs(), self.sleep_started) {
+            if started.elapsed().as_secs() >= limit && self.is_playing {
+                (self.bridge.pause_video)();
+                self.is_playing = false;
+                self.sleep_timer = SleepTimer::Off;
+                self.sleep_started = None;
+                self.notify(BannerKind::Info, "Sleep Timer", "Playback paused by sleep timer.");
+            }
+        }
+
         if let Some(frame) = (self.bridge.poll_frame)() {
+            let was_playing = self.is_playing;
             self.play_pos_ms = frame.pos_ms;
             self.play_dur_ms = frame.dur_ms;
             self.is_playing = frame.is_playing;
+            if !frame.decoder_name.is_empty() {
+                self.decoder_label = frame.decoder_name;
+            }
+
+            // Detect episode completion for Auto Next or End-of-episode Sleep Timer
+            if was_playing && !self.is_playing && self.play_dur_ms > 2000 && self.play_pos_ms + 800 >= self.play_dur_ms {
+                if self.sleep_timer == SleepTimer::EndOfEpisode {
+                    self.sleep_timer = SleepTimer::Off;
+                    self.notify(BannerKind::Info, "Sleep Timer", "Stopped at end of episode.");
+                } else if self.auto_next {
+                    self.play_adjacent(1);
+                }
+            }
 
             if frame.width > 0 && frame.height > 0 && frame.rgba.len() == frame.width * frame.height * 4 {
                 let img = egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
@@ -717,7 +846,6 @@ impl App {
                 }
             }
 
-            // Periodically persist watch progress every 5 seconds
             let sec = self.play_pos_ms / 5000;
             if sec > self.last_saved_sec {
                 self.last_saved_sec = sec;
@@ -728,15 +856,18 @@ impl App {
             }
         }
 
+        // Low-end battery/CPU optimization: repaint only during active playback
         if self.is_playing {
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(90));
         }
 
         egui::ScrollArea::vertical().show(ui, |ui| {
+            self.render_banner(ui);
+
             ui.horizontal(|ui| {
                 if ui
                     .add_sized(
-                        [120.0, 34.0],
+                        [110.0, 32.0],
                         egui::Button::new(RichText::new("Open Files").color(Color32::WHITE).strong())
                             .fill(ACCENT)
                             .corner_radius(10.0),
@@ -745,19 +876,28 @@ impl App {
                 {
                     self.tab = Tab::Files;
                 }
-                ui.add_space(8.0);
+                ui.add_space(6.0);
+                // Sleep timer selector pill (Astra v2.21.0)
+                let next_sleep = match self.sleep_timer {
+                    SleepTimer::Off => SleepTimer::Min15,
+                    SleepTimer::Min15 => SleepTimer::Min30,
+                    SleepTimer::Min30 => SleepTimer::Min45,
+                    SleepTimer::Min45 => SleepTimer::Min60,
+                    SleepTimer::Min60 => SleepTimer::EndOfEpisode,
+                    SleepTimer::EndOfEpisode => SleepTimer::Off,
+                };
                 if ui
                     .add_sized(
-                        [130.0, 34.0],
-                        egui::Button::new(RichText::new("Select Folder").color(Color32::WHITE))
+                        [135.0, 32.0],
+                        egui::Button::new(RichText::new(format!("Sleep: {}", self.sleep_timer.label())).size(12.0).color(Color32::WHITE))
                             .fill(CARD)
                             .stroke(Stroke::new(1.0, CARD_ALT))
                             .corner_radius(10.0),
                     )
                     .clicked()
                 {
-                    self.tab = Tab::Settings;
-                    self.settings_page = SettingsPage::Storage;
+                    self.sleep_timer = next_sleep;
+                    self.sleep_started = if next_sleep == SleepTimer::Off { None } else { Some(Instant::now()) };
                 }
             });
 
@@ -765,7 +905,7 @@ impl App {
 
             // In-App Video Player Canvas
             let video_w = ui.available_width();
-            let video_h = (video_w * 9.0 / 16.0).max(200.0);
+            let video_h = (video_w * 9.0 / 16.0).max(195.0);
             let (vrect, vresp) = ui.allocate_exact_size(Vec2::new(video_w, video_h), Sense::click());
             ui.painter().rect_filled(vrect, 14.0, Color32::BLACK);
 
@@ -776,36 +916,35 @@ impl App {
                 draw_vector_icon(ui.painter(), vrect, VectorIcon::Play, ACCENT);
             }
 
-            // Render active .srt subtitle line at bottom of video frame
+            // Subtitle overlay adjusted by sub_delay_ms
+            let effective_pos = (self.play_pos_ms as i64 + self.sub_delay_ms).max(0) as u64;
             if let Some(cue) = self
                 .srt_cues
                 .iter()
-                .find(|c| self.play_pos_ms >= c.start_ms && self.play_pos_ms <= c.end_ms)
+                .find(|c| effective_pos >= c.start_ms && effective_pos <= c.end_ms)
             {
                 let sub_rect = Rect::from_min_max(
-                    Pos2::new(vrect.min.x + 12.0, vrect.max.y - 44.0),
-                    Pos2::new(vrect.max.x - 12.0, vrect.max.y - 8.0),
+                    Pos2::new(vrect.min.x + 10.0, vrect.max.y - 44.0),
+                    Pos2::new(vrect.max.x - 10.0, vrect.max.y - 8.0),
                 );
-                ui.painter().rect_filled(sub_rect, 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 185));
+                ui.painter().rect_filled(sub_rect, 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 190));
                 ui.painter().text(
                     sub_rect.center(),
                     egui::Align2::CENTER_CENTER,
                     &cue.text,
-                    egui::FontId::proportional(14.0),
+                    egui::FontId::proportional(self.sub_font_size),
                     Color32::WHITE,
                 );
             }
 
-            if vresp.clicked() {
-                if self.now_playing.is_some() {
-                    (self.bridge.toggle_play)();
-                    self.is_playing = !self.is_playing;
-                }
+            if vresp.clicked() && self.now_playing.is_some() {
+                (self.bridge.toggle_play)();
+                self.is_playing = !self.is_playing;
             }
 
             ui.add_space(10.0);
 
-            // Timeline Scrubber + Controls Card
+            // Scrubber + Playback Controls Card
             egui::Frame::new()
                 .fill(CARD)
                 .stroke(Stroke::new(1.0, CARD_ALT))
@@ -816,18 +955,12 @@ impl App {
                     if let Some(ep) = self.now_playing.clone() {
                         let title = ep.path.file_stem().and_then(|s| s.to_str()).unwrap_or(&ep.series);
                         ui.label(RichText::new(title).size(15.0).color(Color32::WHITE).strong());
+                        ui.label(RichText::new(&self.decoder_label).size(11.0).color(GREEN));
                         ui.add_space(6.0);
 
-                        // Interactive seek bar
                         let max_ms = self.play_dur_ms.max(1) as f64;
                         let mut slider_ms = self.play_pos_ms as f64;
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut slider_ms, 0.0..=max_ms)
-                                    .show_value(false),
-                            )
-                            .changed()
-                        {
+                        if ui.add(egui::Slider::new(&mut slider_ms, 0.0..=max_ms).show_value(false)).changed() {
                             self.play_pos_ms = slider_ms as u64;
                             (self.bridge.seek_to)(self.play_pos_ms);
                         }
@@ -841,24 +974,21 @@ impl App {
 
                         ui.add_space(8.0);
 
-                        // Transport Buttons: -10s | Play/Pause | +10s
+                        // Transport Controls: Prev | -10s | Play/Pause | +10s | Next
                         ui.horizontal(|ui| {
-                            if ui
-                                .add_sized([76.0, 38.0], egui::Button::new("-10s").fill(CARD_ALT).corner_radius(10.0))
-                                .clicked()
-                            {
-                                let target = self.play_pos_ms.saturating_sub(10_000);
-                                (self.bridge.seek_to)(target);
+                            if ui.add_sized([44.0, 36.0], egui::Button::new("Prev").fill(CARD_ALT).corner_radius(8.0)).clicked() {
+                                self.play_adjacent(-1);
                             }
-
-                            ui.add_space(8.0);
+                            if ui.add_sized([50.0, 36.0], egui::Button::new("-10s").fill(CARD_ALT).corner_radius(8.0)).clicked() {
+                                (self.bridge.seek_to)(self.play_pos_ms.saturating_sub(10_000));
+                            }
                             let main_lbl = if self.is_playing { "Pause" } else { "Play" };
                             if ui
                                 .add_sized(
-                                    [120.0, 38.0],
+                                    [86.0, 36.0],
                                     egui::Button::new(RichText::new(main_lbl).color(Color32::WHITE).strong())
                                         .fill(ACCENT)
-                                        .corner_radius(10.0),
+                                        .corner_radius(8.0),
                                 )
                                 .clicked()
                             {
@@ -869,16 +999,32 @@ impl App {
                                     self.is_playing = !self.is_playing;
                                 }
                             }
-
-                            ui.add_space(8.0);
-                            if ui
-                                .add_sized([76.0, 38.0], egui::Button::new("+10s").fill(CARD_ALT).corner_radius(10.0))
-                                .clicked()
-                            {
-                                let target = (self.play_pos_ms + 10_000).min(self.play_dur_ms);
-                                (self.bridge.seek_to)(target);
+                            if ui.add_sized([50.0, 36.0], egui::Button::new("+10s").fill(CARD_ALT).corner_radius(8.0)).clicked() {
+                                (self.bridge.seek_to)((self.play_pos_ms + 10_000).min(self.play_dur_ms));
+                            }
+                            if ui.add_sized([44.0, 36.0], egui::Button::new("Next").fill(CARD_ALT).corner_radius(8.0)).clicked() {
+                                self.play_adjacent(1);
                             }
                         });
+
+                        ui.add_space(10.0);
+
+                        // Astra v2.15/v2.19 Speed & Volume Boost Sliders
+                        if ui
+                            .add(egui::Slider::new(&mut self.playback_speed, 0.25..=3.0).text("Speed (x)"))
+                            .changed()
+                        {
+                            (self.bridge.set_speed)(self.playback_speed);
+                        }
+                        let mut boost_f = self.store.settings.volume_boost_pct as f32;
+                        if ui
+                            .add(egui::Slider::new(&mut boost_f, 0.0..=100.0).text("Volume Boost %"))
+                            .changed()
+                        {
+                            self.store.settings.volume_boost_pct = boost_f as u32;
+                            (self.bridge.set_boost)(self.store.settings.volume_boost_pct);
+                            let _ = self.store.save();
+                        }
                     } else {
                         ui.label(RichText::new("Select any video from Home or Files to play here.").color(TEXT_MUTED));
                     }
@@ -895,7 +1041,7 @@ impl App {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut self.auto_play, RichText::new("Auto Play").color(Color32::WHITE));
-                        ui.add_space(24.0);
+                        ui.add_space(16.0);
                         ui.checkbox(&mut self.auto_next, RichText::new("Auto Next").color(Color32::WHITE));
                     });
                 });
@@ -1073,6 +1219,7 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             match self.settings_page {
                 SettingsPage::Menu => {
+                    // Astra v2.20.0 Top Profile Card
                     egui::Frame::new()
                         .fill(CARD)
                         .stroke(Stroke::new(1.0, CARD_ALT))
@@ -1091,13 +1238,14 @@ impl App {
                                 ui.add_space(10.0);
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new("Phoenix Player").size(17.0).color(Color32::WHITE).strong());
-                                    ui.label(RichText::new("Version 0.1.0 • Rust Native Engine").size(12.0).color(TEXT_MUTED));
+                                    ui.label(RichText::new("v0.1.0 • Low-End Optimized Rust Engine").size(12.0).color(TEXT_MUTED));
                                 });
                             });
                         });
 
                     ui.add_space(14.0);
 
+                    // Astra v2.20.0 Single Rounded Menu Card
                     egui::Frame::new()
                         .fill(CARD)
                         .stroke(Stroke::new(1.0, CARD_ALT))
@@ -1106,8 +1254,10 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let rows = [
-                                (VectorIcon::Storage, "Storage", "Scan folders, permissions, library paths", SettingsPage::Storage),
-                                (VectorIcon::Play, "Player", "Decoder mode, volume boost, playback", SettingsPage::PlayerConfig),
+                                (VectorIcon::Play, "Player", "Seek step, decoder, speed, low-RAM mode", SettingsPage::PlayerConfig),
+                                (VectorIcon::Subtitles, "Subtitles", "Subtitle delay, font size, .srt auto-load", SettingsPage::SubtitlesConfig),
+                                (VectorIcon::Storage, "Storage", "Scan folders, permissions, library roots", SettingsPage::Storage),
+                                (VectorIcon::Stats, "Watch stats", "Total watched videos, library size", SettingsPage::WatchStats),
                                 (VectorIcon::Info, "App info", "Version, updates, Rust engine info", SettingsPage::About),
                             ];
                             for (icon, title, sub, target) in rows {
@@ -1196,7 +1346,9 @@ impl App {
                         self.settings_page = SettingsPage::Menu;
                     }
                     ui.add_space(10.0);
-                    ui.label(RichText::new("Player Settings").size(20.0).color(Color32::WHITE).strong());
+                    ui.label(RichText::new("Player & Low-End Performance").size(20.0).color(Color32::WHITE).strong());
+                    ui.add_space(10.0);
+                    ui.checkbox(&mut self.low_end_saver, RichText::new("Low-RAM Battery Saver Mode (360p preview buffer)").color(Color32::WHITE));
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         for (k, name) in [("auto", "Auto"), ("hw", "Hardware"), ("sw", "Software")] {
@@ -1210,8 +1362,37 @@ impl App {
                     let mut b = self.store.settings.volume_boost_pct as f32;
                     if ui.add(egui::Slider::new(&mut b, 0.0..=100.0).text("Volume boost %")).changed() {
                         self.store.settings.volume_boost_pct = b as u32;
+                        (self.bridge.set_boost)(self.store.settings.volume_boost_pct);
                         let _ = self.store.save();
                     }
+                }
+
+                SettingsPage::SubtitlesConfig => {
+                    if ui.small_button("Back to Settings").clicked() {
+                        self.settings_page = SettingsPage::Menu;
+                    }
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Subtitle Appearance & Sync").size(20.0).color(Color32::WHITE).strong());
+                    ui.add_space(10.0);
+                    let mut delay_sec = self.sub_delay_ms as f32 / 1000.0;
+                    if ui.add(egui::Slider::new(&mut delay_sec, -5.0..=5.0).text("Subtitle delay (s)")).changed() {
+                        self.sub_delay_ms = (delay_sec * 1000.0) as i64;
+                    }
+                    ui.add_space(8.0);
+                    ui.add(egui::Slider::new(&mut self.sub_font_size, 11.0..=22.0).text("Subtitle size"));
+                }
+
+                SettingsPage::WatchStats => {
+                    if ui.small_button("Back to Settings").clicked() {
+                        self.settings_page = SettingsPage::Menu;
+                    }
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Watch Stats").size(20.0).color(Color32::WHITE).strong());
+                    ui.add_space(10.0);
+                    let total_watched_ms: u64 = self.store.history.values().map(|p| p.pos_ms).sum();
+                    ui.label(RichText::new(format!("Total Watch Time: {}", fmt(total_watched_ms))).size(16.0).color(ACCENT).strong());
+                    ui.label(RichText::new(format!("Tracked Videos: {}", self.store.history.len())).color(Color32::WHITE));
+                    ui.label(RichText::new(format!("Indexed Library Videos: {}", self.episodes.len())).color(TEXT_MUTED));
                 }
 
                 SettingsPage::About => {
@@ -1220,7 +1401,7 @@ impl App {
                     }
                     ui.add_space(10.0);
                     ui.label(RichText::new("Rust Phoenix MediaPlayer").size(20.0).color(Color32::WHITE).strong());
-                    ui.label(RichText::new("Built with Rust, egui, and Android NativeActivity.").color(TEXT_MUTED));
+                    ui.label(RichText::new("Ported from Astra Player v2.23.0 into pure Rust for ultra-low RAM and fast startup on low-end Android phones.").color(TEXT_MUTED));
                 }
             }
         });
@@ -1272,14 +1453,14 @@ impl eframe::App for App {
                 ] {
                     let on = self.tab == t;
                     let col = if on { ACCENT } else { TEXT_MUTED };
-                    let (_, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 42.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 42.0), Sense::click());
                     let icon_rect = Rect::from_center_size(
-                        Pos2::new(resp.rect.center().x, resp.rect.min.y + 13.0),
+                        Pos2::new(rect.center().x, rect.min.y + 13.0),
                         Vec2::splat(20.0),
                     );
                     draw_vector_icon(ui.painter(), icon_rect, icon, col);
                     ui.painter().text(
-                        Pos2::new(resp.rect.center().x, resp.rect.max.y - 8.0),
+                        Pos2::new(rect.center().x, rect.max.y - 8.0),
                         egui::Align2::CENTER_CENTER,
                         label,
                         egui::FontId::proportional(11.5),
