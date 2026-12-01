@@ -1,16 +1,16 @@
 [workspace]
+members = ["crates/phoenix-core", "crates/phoenix-media"]
 resolver = "2"
-members = ["crates/phoenix-core", "crates/phoenix-media", "crates/phoenix-app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["AstraCore0"]
 
 [profile.release]
-opt-level = 3
-lto = "fat"
+opt-level = "z"
+lto = "thin"
 codegen-units = 1
-panic = "abort"
 strip = true
+panic = "abort"
