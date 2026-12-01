@@ -352,7 +352,7 @@ impl App {
                     ui.label(RichText::new("PLAYER").size(16.0).color(ACCENT).strong());
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (btn_resp, _) = ui.allocate_exact_size(Vec2::new(34.0, 32.0), Sense::click());
+                        let (_, btn_resp) = ui.allocate_exact_size(Vec2::new(34.0, 32.0), Sense::click());
                         ui.painter().rect_filled(btn_resp.rect, 10.0, CARD_ALT);
                         let ic = if self.tab == Tab::Settings {
                             VectorIcon::Close
@@ -1272,7 +1272,7 @@ impl eframe::App for App {
                 ] {
                     let on = self.tab == t;
                     let col = if on { ACCENT } else { TEXT_MUTED };
-                    let (resp, _) = ui.allocate_exact_size(Vec2::new(tab_w, 42.0), Sense::click());
+                    let (_, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 42.0), Sense::click());
                     let icon_rect = Rect::from_center_size(
                         Pos2::new(resp.rect.center().x, resp.rect.min.y + 13.0),
                         Vec2::splat(20.0),

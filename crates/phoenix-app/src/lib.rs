@@ -68,7 +68,7 @@ pub fn run() -> eframe::Result<()> {
 #[cfg(target_os = "android")]
 mod android_player {
     use super::*;
-    use jni::objects::{GlobalRef, JByteArray, JObject, JValue};
+    use jni::objects::{GlobalRef, JObject, JValue};
     use jni::JavaVM;
     use std::time::Instant;
 
@@ -87,15 +87,18 @@ mod android_player {
     impl NativeEngine {
         pub fn new(app: &android_activity::AndroidApp) -> Option<Self> {
             let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
-            let mut env = vm.attach_current_thread().ok()?;
+            let (player, retriever) = {
+                let mut env = vm.attach_current_thread().ok()?;
 
-            let mp_cls = env.find_class("android/media/MediaPlayer").ok()?;
-            let mp_obj = env.new_object(mp_cls, "()V", &[]).ok()?;
-            let player = env.new_global_ref(mp_obj).ok()?;
+                let mp_cls = env.find_class("android/media/MediaPlayer").ok()?;
+                let mp_obj = env.new_object(mp_cls, "()V", &[]).ok()?;
+                let player = env.new_global_ref(mp_obj).ok()?;
 
-            let mmr_cls = env.find_class("android/media/MediaMetadataRetriever").ok()?;
-            let mmr_obj = env.new_object(mmr_cls, "()V", &[]).ok()?;
-            let retriever = env.new_global_ref(mmr_obj).ok()?;
+                let mmr_cls = env.find_class("android/media/MediaMetadataRetriever").ok()?;
+                let mmr_obj = env.new_object(mmr_cls, "()V", &[]).ok()?;
+                let retriever = env.new_global_ref(mmr_obj).ok()?;
+                (player, retriever)
+            };
 
             Some(Self {
                 vm,
