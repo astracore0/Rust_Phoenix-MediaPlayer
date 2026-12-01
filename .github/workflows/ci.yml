@@ -35,6 +35,48 @@ jobs:
         run: |
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
+      - name: Generate Phoenix App Launcher Icon
+        run: |
+          python3 - <<'PYICON'
+          import os, struct, zlib
+
+          def make_png(size):
+              # Deep navy background with electric blue rounded badge
+              rows = []
+              r_corner = size // 5
+              for y in range(size):
+                  row = bytearray([0])
+                  for x in range(size):
+                      # Rounded square check
+                      dx = max(0, r_corner - x, x - (size - 1 - r_corner))
+                      dy = max(0, r_corner - y, y - (size - 1 - r_corner))
+                      in_box = (dx * dx + dy * dy) <= (r_corner * r_corner)
+                      if not in_box:
+                          row.extend([0, 0, 0, 0])
+                          continue
+                      # Draw bold white "P" glyph in center
+                      nx, ny = x / size, y / size
+                      in_stem = 0.34 <= nx <= 0.44 and 0.25 <= ny <= 0.75
+                      in_top  = 0.34 <= nx <= 0.64 and 0.25 <= ny <= 0.34
+                      in_mid  = 0.34 <= nx <= 0.64 and 0.47 <= ny <= 0.56
+                      in_rgt  = 0.56 <= nx <= 0.66 and 0.25 <= ny <= 0.56
+                      if in_stem or in_top or in_mid or in_rgt:
+                          row.extend([255, 255, 255, 255])
+                      else:
+                          row.extend([82, 139, 255, 255])
+                  rows.append(bytes(row))
+              raw = b"".join(rows)
+              def chunk(tag, data):
+                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
+              return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+
+          for dpi, sz in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]:
+              d = f"crates/phoenix-app/res/mipmap-{dpi}"
+              os.makedirs(d, exist_ok=True)
+              with open(f"{d}/ic_launcher.png", "wb") as f:
+                  f.write(make_png(sz))
+          PYICON
       - name: Generate Android release keystore
         run: |
           keytool -genkey -v \
@@ -56,18 +98,3 @@ jobs:
         with:
           name: phoenix-apk
           path: target/release/apk/*.apk
-      - name: Publish release (only when started by hand with release=true)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
-        env:
-          GH_TOKEN: '${{ github.token }}'
-        run: |
-          V=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-          PREV=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName' | sed 's/^v//')
-          if [ -n "$PREV" ] && grep -q "^## $PREV " CHANGELOG.md; then
-            { echo "Everything new since $PREV:"; echo; awk -v p="$PREV" '$0 ~ "^## "p" " {exit} {print}' CHANGELOG.md | awk '/^## /{f=1} f'; } > notes.md
-          else
-            awk -v v="$V" '$0 ~ "^## "v" " {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
-          fi
-          [ -s notes.md ] || echo "Rust Phoenix MediaPlayer $V" > notes.md
-          cp target/release/apk/*.apk "phoenix-v$V.apk"
-          gh release create "v$V" "phoenix-v$V.apk" --title "Rust Phoenix MediaPlayer $V" --notes-file notes.md --target "$GITHUB_SHA"

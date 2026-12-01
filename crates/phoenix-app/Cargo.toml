@@ -28,6 +28,7 @@ jni = "0.21"
 [package.metadata.android]
 package = "com.astracore.phoenix"
 build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
+resources = "res"
 
 [package.metadata.android.sdk]
 min_sdk_version = 24
@@ -44,7 +45,8 @@ max_sdk_version = 32
 name = "android.permission.MANAGE_EXTERNAL_STORAGE"
 
 [package.metadata.android.application]
-label = "Phoenix"
+label = "Phoenix Player"
+icon = "@mipmap/ic_launcher"
 request_legacy_external_storage = true
 
 [package.metadata.android.application.activity]
