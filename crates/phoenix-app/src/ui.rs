@@ -2,7 +2,7 @@ use crate::PlatformBridge;
 use eframe::egui::{self, Color32, RichText, Stroke};
 use phoenix_core::{library, store::Store};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const BG: Color32 = Color32::from_rgb(10, 13, 22);
 const TOP_BG: Color32 = Color32::from_rgb(13, 17, 28);
@@ -125,8 +125,7 @@ impl App {
     fn start_video(&mut self, ep: library::Episode) {
         let prev_pos = self
             .store
-            .progress
-            .get(&ep.path)
+            .progress(&ep.path)
             .map(|p| p.pos_ms)
             .unwrap_or(0);
         self.play_pos_ms = prev_pos;
