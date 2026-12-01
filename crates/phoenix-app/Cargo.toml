@@ -37,3 +37,7 @@ label = "Phoenix"
 
 [package.metadata.android.application.activity]
 config_changes = "orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+
+[package.metadata.android.signing.release]
+path = "phoenix-release.keystore"
+keystore_password = "phoenix_keystore_pass"
